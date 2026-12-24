@@ -2,6 +2,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod gdrive;
 pub mod media;
 pub mod routes;
 pub mod scanner;
@@ -15,6 +16,7 @@ use tokio::sync::Semaphore;
 use crate::{
     config::ServerConfig,
     error::AppResult,
+    gdrive::GoogleDriveService,
     media::{artwork::PublicArtworkFetcher, check_binary_available},
     state::AppState,
 };
@@ -48,6 +50,7 @@ pub async fn build_app(config: ServerConfig) -> AppResult<(Router, AppState)> {
         config.transcoding_enabled,
     ));
 
+    let gdrive = Arc::new(GoogleDriveService::init(pool.clone()).await?);
     let stream_semaphore = Arc::new(Semaphore::new(config.max_concurrent_streams));
 
     let state = AppState {
@@ -57,6 +60,7 @@ pub async fn build_app(config: ServerConfig) -> AppResult<(Router, AppState)> {
         #[cfg(feature = "transcoding")]
         transcode,
         artwork,
+        gdrive,
         stream_semaphore,
         ffmpeg_available,
         ffprobe_available,

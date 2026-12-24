@@ -9,21 +9,27 @@ use axum::{
 use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
+    gdrive,
     media::{stream, subtitle},
     state::AppState,
 };
 
-async fn resolve_item_path(state: &AppState, item_id: &str) -> AppResult<PathBuf> {
-    let row = sqlx::query_as::<_, (String,)>("SELECT file_path FROM media_items WHERE id = ?")
-        .bind(item_id)
-        .fetch_optional(&state.pool)
-        .await?;
+async fn resolve_item_path_and_container(
+    state: &AppState,
+    item_id: &str,
+) -> AppResult<(String, String)> {
+    let row = sqlx::query_as::<_, (String, String)>(
+        "SELECT file_path, container FROM media_items WHERE id = ?",
+    )
+    .bind(item_id)
+    .fetch_optional(&state.pool)
+    .await?;
 
-    let Some((file_path,)) = row else {
+    let Some(res) = row else {
         return Err(AppError::NotFound("Media item not found".into()));
     };
 
-    Ok(PathBuf::from(file_path))
+    Ok(res)
 }
 
 pub async fn direct_stream(
@@ -35,8 +41,25 @@ pub async fn direct_stream(
     let _permit = state.stream_semaphore.try_acquire().map_err(|_| {
         AppError::ServiceUnavailable("Maximum concurrent Direct Play streams reached".into())
     })?;
-    let path = resolve_item_path(&state, &id).await?;
-    stream::stream_file_with_range(&path, &headers, state.config.stream_chunk_bytes).await
+    let (file_path, container) = resolve_item_path_and_container(&state, &id).await?;
+
+    // Native Google Drive HTTP 206 Range passthrough (zero local disk cache!)
+    if let Some(drive_file_id) = gdrive::extract_gdrive_file_id(&file_path) {
+        return gdrive::stream::stream_gdrive_with_range(
+            &state.gdrive,
+            drive_file_id,
+            &container,
+            &headers,
+        )
+        .await;
+    }
+
+    stream::stream_file_with_range(
+        &PathBuf::from(file_path),
+        &headers,
+        state.config.stream_chunk_bytes,
+    )
+    .await
 }
 
 #[cfg(feature = "transcoding")]
@@ -51,10 +74,15 @@ pub async fn hls_master(
                 .into(),
         ));
     }
-    let path = resolve_item_path(&state, &id).await?;
+    let (file_path, _) = resolve_item_path_and_container(&state, &id).await?;
+    if gdrive::is_gdrive_path(&file_path) {
+        return Err(AppError::TranscodingDisabled(
+            "Google Drive libraries use native Direct Play passthrough without transcoding.".into(),
+        ));
+    }
     let playlist = state
         .transcode
-        .ensure_hls_playlist(&id, &path, Some(&auth.raw_token))
+        .ensure_hls_playlist(&id, &PathBuf::from(file_path), Some(&auth.raw_token))
         .await?;
 
     Ok((
@@ -128,15 +156,15 @@ pub async fn subtitle_vtt(
     _auth: AuthUser,
     Path((item_id, sub_id)): Path<(String, String)>,
 ) -> AppResult<Response> {
-    let row = sqlx::query_as::<_, (Option<String>, Option<i32>, i64)>(
-        "SELECT file_path, stream_index, is_external FROM subtitles WHERE id = ? AND item_id = ?",
+    let row = sqlx::query_as::<_, (Option<String>, Option<i32>, i64, String)>(
+        "SELECT file_path, stream_index, is_external, format FROM subtitles WHERE id = ? AND item_id = ?",
     )
     .bind(&sub_id)
     .bind(&item_id)
     .fetch_optional(&state.pool)
     .await?;
 
-    let Some((file_path, stream_index, is_external)) = row else {
+    let Some((file_path, stream_index, is_external, format)) = row else {
         return Err(AppError::NotFound("Subtitle track not found".into()));
     };
 
@@ -144,7 +172,23 @@ pub async fn subtitle_vtt(
         let Some(p) = file_path else {
             return Err(AppError::NotFound("External subtitle file missing".into()));
         };
-        subtitle::load_external_subtitle_as_vtt(&PathBuf::from(p)).await?
+        if let Some(sub_drive_id) = gdrive::extract_gdrive_file_id(&p) {
+            let raw = state
+                .gdrive
+                .download_text_file(sub_drive_id, 2 * 1024 * 1024)
+                .await?;
+            if format.eq_ignore_ascii_case("vtt") {
+                if raw.trim_start_matches('\u{feff}').starts_with("WEBVTT") {
+                    raw
+                } else {
+                    format!("WEBVTT\n\n{raw}")
+                }
+            } else {
+                subtitle::srt_to_vtt(&raw)
+            }
+        } else {
+            subtitle::load_external_subtitle_as_vtt(&PathBuf::from(p)).await?
+        }
     } else {
         if !state.config.transcoding_enabled {
             return Err(AppError::TranscodingDisabled(
@@ -152,9 +196,20 @@ pub async fn subtitle_vtt(
                     .into(),
             ));
         }
-        let media_path = resolve_item_path(&state, &item_id).await?;
+        let (media_path, _) = resolve_item_path_and_container(&state, &item_id).await?;
+        if gdrive::is_gdrive_path(&media_path) {
+            return Err(AppError::TranscodingDisabled(
+                "Embedded subtitle extraction is not supported for Google Drive streams; place a sidecar .srt/.vtt in the same Drive folder."
+                    .into(),
+            ));
+        }
         let idx = stream_index.unwrap_or(0);
-        subtitle::extract_embedded_subtitle_vtt(&state.config.ffmpeg_bin, &media_path, idx).await?
+        subtitle::extract_embedded_subtitle_vtt(
+            &state.config.ffmpeg_bin,
+            &PathBuf::from(media_path),
+            idx,
+        )
+        .await?
     };
 
     Ok((

@@ -10,6 +10,7 @@ use jellyrust_core::{CreateLibraryRequest, LibraryDto, LibraryKind, ScanReport};
 use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
+    gdrive::{self, GDRIVE_PREFIX},
     scanner,
     state::AppState,
 };
@@ -61,19 +62,26 @@ pub async fn create_library(
         ));
     }
 
-    let path_buf = PathBuf::from(req.path.trim());
-    if !path_buf.exists() || !path_buf.is_dir() {
-        return Err(AppError::BadRequest(format!(
-            "Library path does not exist or is not a directory: {}",
-            path_buf.display()
-        )));
-    }
+    let trimmed_path = req.path.trim();
 
-    let canonical = path_buf
-        .canonicalize()
-        .unwrap_or(path_buf)
-        .to_string_lossy()
-        .to_string();
+    // Support native Google Drive libraries (`gdrive://<folder_id>` or pasted Drive folder URL)
+    let canonical = if let Some(folder_id) = gdrive::parse_gdrive_folder_id(trimmed_path) {
+        format!("{GDRIVE_PREFIX}{folder_id}")
+    } else {
+        let path_buf = PathBuf::from(trimmed_path);
+        if !path_buf.exists() || !path_buf.is_dir() {
+            return Err(AppError::BadRequest(format!(
+                "Library path does not exist or is not a directory: {} (untuk Google Drive gunakan gdrive://<folder_id> atau URL folder Drive)",
+                path_buf.display()
+            )));
+        }
+        path_buf
+            .canonicalize()
+            .unwrap_or(path_buf)
+            .to_string_lossy()
+            .to_string()
+    };
+
     let id = uuid::Uuid::new_v4().to_string();
     let now = Utc::now();
 
@@ -119,14 +127,25 @@ pub async fn scan_library_route(
         return Err(AppError::NotFound("Library not found".into()));
     };
 
-    let report = scanner::scan_library(
-        &state.pool,
-        &state.config.ffprobe_bin,
-        &state.artwork,
-        &id,
-        &PathBuf::from(path),
-    )
-    .await?;
+    let report = if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
+        gdrive::scanner::scan_gdrive_library(
+            &state.pool,
+            &state.gdrive,
+            &state.artwork,
+            &id,
+            &folder_id,
+        )
+        .await?
+    } else {
+        scanner::scan_library(
+            &state.pool,
+            &state.config.ffprobe_bin,
+            &state.artwork,
+            &id,
+            &PathBuf::from(path),
+        )
+        .await?
+    };
 
     Ok(Json(report))
 }

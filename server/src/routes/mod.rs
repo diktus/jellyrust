@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod gdrive;
 pub mod images;
 pub mod items;
 pub mod libraries;
@@ -26,7 +27,26 @@ pub fn build_router(state: AppState) -> Router {
         .route("/Users/AuthenticateByName", post(auth::authenticate_by_name))
         .route("/Users/Me", get(auth::me))
         .route("/Users/ApiKeys", post(auth::create_api_key))
-        // Libraries & Media Scanning
+        // Native Google Drive Integration (Admin)
+        .route(
+            "/Integrations/GoogleDrive",
+            get(gdrive::get_status)
+                .post(gdrive::configure)
+                .delete(gdrive::disconnect),
+        )
+        .route(
+            "/Integrations/GoogleDrive/AuthUrl",
+            post(gdrive::generate_auth_url),
+        )
+        .route(
+            "/Integrations/GoogleDrive/ExchangeCode",
+            post(gdrive::exchange_code),
+        )
+        .route(
+            "/Integrations/GoogleDrive/Folders",
+            get(gdrive::list_folders),
+        )
+        // Libraries & Media Scanning (Local + Native Google Drive)
         .route(
             "/Libraries",
             get(libraries::list_libraries).post(libraries::create_library),

@@ -22,7 +22,7 @@ chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1.11", features = ["v4", "serde"] }
 thiserror = "2.0"
 tracing = "0.1"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 
 # Size- and RAM-optimized release profile tailored for 1GB RAM Armbian STBs (aarch64 / armv7)
 [profile.release-stb]

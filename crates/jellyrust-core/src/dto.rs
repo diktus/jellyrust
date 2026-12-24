@@ -289,3 +289,19 @@ pub struct ApiErrorBody {
     pub code: String,
     pub message: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleDriveStatusDto {
+    pub configured: bool,
+    pub auth_mode: String,
+    pub account_email: Option<String>,
+    pub has_client_id: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GoogleDriveFolderDto {
+    pub id: String,
+    pub name: String,
+    pub gdrive_uri: String,
+}
+

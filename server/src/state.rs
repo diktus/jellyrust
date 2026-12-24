@@ -3,7 +3,11 @@ use std::sync::Arc;
 use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
 
-use crate::{config::ServerConfig, media::artwork::PublicArtworkFetcher};
+use crate::{
+    config::ServerConfig,
+    gdrive::GoogleDriveService,
+    media::artwork::PublicArtworkFetcher,
+};
 
 #[cfg(feature = "transcoding")]
 use crate::media::transcode::TranscodeManager;
@@ -16,6 +20,7 @@ pub struct AppState {
     #[cfg(feature = "transcoding")]
     pub transcode: Arc<TranscodeManager>,
     pub artwork: Arc<PublicArtworkFetcher>,
+    pub gdrive: Arc<GoogleDriveService>,
     pub stream_semaphore: Arc<Semaphore>,
     pub ffmpeg_available: bool,
     pub ffprobe_available: bool,

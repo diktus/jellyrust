@@ -468,3 +468,144 @@ async fn scans_tv_series_seasons_and_ordered_episodes() {
         .unwrap();
     assert_eq!(poster_resp.status(), StatusCode::OK);
 }
+
+#[tokio::test]
+async fn google_drive_config_and_library_uri_normalization() {
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test GDrive STB".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // Register admin
+    let reg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "gdadmin".into(),
+                        password: "secret".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // 1. Initially unconfigured
+    let st_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Integrations/GoogleDrive")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(st_resp.status(), StatusCode::OK);
+    let st: jellyrust_core::GoogleDriveStatusDto =
+        serde_json::from_slice(&st_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(!st.configured);
+
+    // 2. Save OAuth2 credentials (offline verify=false)
+    let cfg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Integrations/GoogleDrive")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "mode": "oauth2",
+                        "client_id": "test-client-id.apps.googleusercontent.com",
+                        "client_secret": "test-secret",
+                        "refresh_token": "1//test-refresh-token",
+                        "verify": false
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cfg_resp.status(), StatusCode::OK);
+    let st2: jellyrust_core::GoogleDriveStatusDto =
+        serde_json::from_slice(&cfg_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(st2.configured);
+    assert_eq!(st2.auth_mode, "oauth2");
+
+    // 3. Create library by pasting a standard Google Drive folder URL
+    let lib_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Libraries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::to_vec(&CreateLibraryRequest {
+                        name: "GDrive Movies".into(),
+                        path: "https://drive.google.com/drive/folders/1DriveTestFolderId?usp=sharing"
+                            .into(),
+                        kind: LibraryKind::Movies,
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lib_resp.status(), StatusCode::OK);
+    let lib: LibraryDto =
+        serde_json::from_slice(&lib_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(lib.path, "gdrive://1DriveTestFolderId");
+
+    // 4. Disconnect clears credentials
+    let del_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/Integrations/GoogleDrive")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_resp.status(), StatusCode::OK);
+    let st3: jellyrust_core::GoogleDriveStatusDto =
+        serde_json::from_slice(&del_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(!st3.configured);
+}
+

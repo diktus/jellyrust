@@ -6,23 +6,30 @@
   <meta name="color-scheme" content="dark light" />
   <title>JellyRust STB Server</title>
   <style>
-    :root { color-scheme: dark; --bg: #0d0f12; --card: #151920; --line: #28303d; --ink: #f2efe9; --muted: #9aa3b2; --accent: #e59a3c; accent-color: var(--accent); }
+    :root { color-scheme: dark; --bg: #0d0f12; --card: #151920; --line: #28303d; --ink: #f2efe9; --muted: #9aa3b2; --accent: #e59a3c; --ok: #46c37b; accent-color: var(--accent); }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; padding: 2rem 1rem; }
-    main { max-width: 720px; margin: 0 auto; display: grid; gap: 1.25rem; }
+    main { max-width: 780px; margin: 0 auto; display: grid; gap: 1.25rem; }
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.5rem; }
-    h1, h2 { margin: 0 0 .5rem; }
-    h1 { font-size: 1.5rem; display: flex; align-items: center; gap: .6rem; }
+    h1, h2, h3 { margin: 0 0 .5rem; }
+    h1 { font-size: 1.5rem; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+    h2 { font-size: 1.15rem; }
     .badge { font-size: .75rem; background: rgba(229,154,60,.16); color: var(--accent); border: 1px solid rgba(229,154,60,.4); border-radius: 999px; padding: .15rem .6rem; }
-    p, li { color: var(--muted); margin: .25rem 0; }
-    code { color: var(--ink); background: #0b0d10; padding: .15rem .4rem; border-radius: 6px; font-size: .88em; }
+    .badge.ok { background: rgba(70,195,123,.14); color: var(--ok); border-color: rgba(70,195,123,.4); }
+    p, li { color: var(--muted); margin: .25rem 0; font-size: .94rem; }
+    code { color: var(--ink); background: #0b0d10; padding: .15rem .4rem; border-radius: 6px; font-size: .86em; }
     form { display: grid; gap: .65rem; margin-top: .75rem; }
-    input, select, button { font: inherit; padding: .6rem .8rem; border-radius: 8px; border: 1px solid var(--line); background: #0d0f12; color: var(--ink); }
+    input, select, textarea, button { font: inherit; padding: .6rem .8rem; border-radius: 8px; border: 1px solid var(--line); background: #0d0f12; color: var(--ink); }
+    textarea { min-height: 92px; font-family: ui-monospace, monospace; font-size: .82rem; }
     button { background: var(--accent); color: #141008; border: none; font-weight: 700; cursor: pointer; }
     button.sec { background: #1c222b; color: var(--ink); border: 1px solid var(--line); }
-    .row { display: flex; gap: .6rem; flex-wrap: wrap; }
-    .msg { font-size: .9rem; color: var(--accent); margin-top: .5rem; }
-    ul { padding-left: 1.2rem; }
+    button.sm { padding: .32rem .65rem; font-size: .82rem; }
+    .row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
+    .msg { font-size: .9rem; color: var(--accent); margin-top: .5rem; word-break: break-word; }
+    ul { padding-left: 1.2rem; display: grid; gap: .45rem; }
+    .folder-list { list-style: none; padding: 0; margin-top: .75rem; display: grid; gap: .45rem; }
+    .folder-item { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem .7rem; background: #0d0f12; border: 1px solid var(--line); border-radius: 8px; }
+    a { color: var(--accent); }
   </style>
 </head>
 <body>
@@ -39,25 +46,73 @@
         <input id="u" placeholder="Username (mis. admin)" required />
         <input id="p" type="password" placeholder="Password (min. 4 karakter)" required />
         <div class="row">
-          <button type="submit" data-act="login">Masuk</button>
+          <button type="submit">Masuk</button>
           <button type="button" class="sec" id="btn-reg">Daftar Admin Baru</button>
         </div>
       </form>
       <div class="msg" id="auth-msg"></div>
     </section>
 
+    <section class="card" id="gdrive-card" hidden>
+      <div class="row" style="justify-content:space-between;">
+        <h2>2. Integrasi Google Drive Native (Tanpa rclone)</h2>
+        <span class="badge" id="gd-status-badge">Belum terhubung</span>
+      </div>
+      <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (0 cache disk, hemat RAM 1GB STB).</p>
+
+      <div class="row" style="margin-top:.75rem;">
+        <select id="gd-mode" aria-label="Mode Autentikasi Google Drive">
+          <option value="oauth2">OAuth2 (Google Drive Pribadi)</option>
+          <option value="service_account">Service Account JSON (Shared Drive / Folder Shared)</option>
+        </select>
+        <button type="button" class="sec sm" id="btn-gd-verify">Tes Koneksi</button>
+        <button type="button" class="sec sm" id="btn-gd-disconnect">Putuskan</button>
+      </div>
+
+      <form id="gd-oauth-form">
+        <input id="gd-cid" placeholder="Google OAuth Client ID (*.apps.googleusercontent.com)" />
+        <input id="gd-csec" type="password" placeholder="Google OAuth Client Secret" />
+        <div class="row">
+          <button type="button" class="sec sm" id="btn-gd-authurl">1) Buat Link Otorisasi Google</button>
+          <span id="gd-authlink-wrap"></span>
+        </div>
+        <input id="gd-code" placeholder="Opsional: Tempel Authorization Code dari redirect URL (?code=...)" />
+        <input id="gd-rtok" type="password" placeholder="Atau langsung tempel Refresh Token (1//...)" />
+        <div class="row">
+          <button type="button" class="sec" id="btn-gd-exchange">Tukar Auth Code → Simpan</button>
+          <button type="submit">Simpan Refresh Token &amp; Verifikasi</button>
+        </div>
+      </form>
+
+      <form id="gd-sa-form" hidden>
+        <textarea id="gd-sa-json" placeholder='Tempel seluruh isi file Service Account JSON ({"type":"service_account","client_email":...})'></textarea>
+        <button type="submit">Simpan Service Account &amp; Verifikasi</button>
+      </form>
+
+      <div class="msg" id="gd-msg"></div>
+
+      <div id="gd-browser" style="margin-top:1rem;" hidden>
+        <div class="row" style="justify-content:space-between;">
+          <strong>Folder Google Drive Anda</strong>
+          <button type="button" class="sec sm" id="btn-gd-root">Root (My Drive)</button>
+        </div>
+        <ul id="gd-folders" class="folder-list"></ul>
+      </div>
+    </section>
+
     <section class="card" id="lib-card" hidden>
-      <h2>2. Kelola Folder Media di STB</h2>
+      <h2>3. Kelola Folder Media (Lokal STB atau Google Drive)</h2>
+      <p>Path bisa berupa folder lokal (<code>/mnt/hdd/Movies</code>), <code>gdrive://&lt;folder_id&gt;</code>, atau langsung tempel link folder Google Drive.</p>
       <form id="lib-form">
-        <input id="lname" placeholder="Nama Library (mis. Movies / TV Shows)" required />
-        <input id="lpath" placeholder="Path Folder di STB (mis. /mnt/hdd/Movies)" required />
+        <input id="lname" placeholder="Nama Library (mis. Movies / Drakor)" required />
+        <input id="lpath" placeholder="Path Lokal atau URL Folder Google Drive / gdrive://..." required />
         <select id="lkind">
           <option value="movies">Movies</option>
           <option value="shows">TV Shows (Season/Episode)</option>
           <option value="music">Music</option>
           <option value="mixed">Mixed</option>
         </select>
-        <button type="submit">Tambah Folder &amp; Scan Media</button>
+        <button type="submit">Tambah Library &amp; Scan Media</button>
       </form>
       <div class="msg" id="lib-msg"></div>
       <ul id="lib-list"></ul>
@@ -67,10 +122,10 @@
       <h2>Endpoint API Aktif</h2>
       <ul>
         <li><code>GET /health</code> · <code>GET /System/Info/Public</code></li>
-        <li><code>POST /Users/Register</code> · <code>POST /Users/AuthenticateByName</code></li>
-        <li><code>GET /Libraries</code> · <code>POST /Libraries/:id/Scan</code></li>
+        <li><code>GET/POST/DELETE /Integrations/GoogleDrive</code> · <code>GET /Integrations/GoogleDrive/Folders</code></li>
+        <li><code>GET/POST /Libraries</code> · <code>POST /Libraries/:id/Scan</code></li>
         <li><code>GET /Items</code> · <code>GET /Shows</code> · <code>GET /Items/Resume</code></li>
-        <li><code>GET /Videos/:id/stream</code> (HTTP 206 Direct Play)</li>
+        <li><code>GET /Videos/:id/stream</code> (HTTP 206 Direct Play · Lokal &amp; Google Drive)</li>
       </ul>
     </section>
   </main>
@@ -78,6 +133,9 @@
   <script>
     let token = "";
     const $ = (id) => document.getElementById(id);
+    const authHeaders = (json = false) => json
+      ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
+      : { Authorization: `Bearer ${token}` };
 
     async function loadInfo() {
       const r = await fetch("/System/Info/Public");
@@ -97,24 +155,162 @@
       if (!r.ok) { $("auth-msg").textContent = d.message || "Gagal"; return; }
       token = d.access_token;
       $("auth-msg").textContent = `Berhasil masuk sebagai ${d.user.username}${d.user.is_admin ? " (Admin)" : ""}.`;
+      $("gdrive-card").hidden = false;
       $("lib-card").hidden = false;
+      loadGDriveStatus(false);
       loadLibs();
     }
 
+    async function loadGDriveStatus(verify = false) {
+      const r = await fetch(`/Integrations/GoogleDrive?verify=${verify}`, { headers: authHeaders() });
+      if (!r.ok) return;
+      const st = await r.json();
+      const badge = $("gd-status-badge");
+      if (st.configured) {
+        badge.textContent = `Terhubung (${st.auth_mode}${st.account_email ? ": " + st.account_email : ""})`;
+        badge.classList.add("ok");
+        $("gd-browser").hidden = false;
+        loadDriveFolders("root");
+      } else {
+        badge.textContent = "Belum terhubung";
+        badge.classList.remove("ok");
+        $("gd-browser").hidden = true;
+      }
+    }
+
+    async function loadDriveFolders(parentId) {
+      $("gd-folders").innerHTML = "<li>Memuat folder Google Drive...</li>";
+      const r = await fetch(`/Integrations/GoogleDrive/Folders?parent_id=${encodeURIComponent(parentId)}`, { headers: authHeaders() });
+      const data = await r.json();
+      if (!r.ok) {
+        $("gd-folders").innerHTML = `<li>${data.message || "Gagal memuat folder"}</li>`;
+        return;
+      }
+      $("gd-folders").innerHTML = "";
+      if (data.length === 0) {
+        $("gd-folders").innerHTML = "<li>(Tidak ada subfolder di direktori ini)</li>";
+        return;
+      }
+      for (const f of data) {
+        const li = document.createElement("li");
+        li.className = "folder-item";
+        const left = document.createElement("span");
+        left.innerHTML = `<strong>${f.name}</strong> <code>${f.gdrive_uri}</code>`;
+        const btns = document.createElement("div");
+        btns.className = "row";
+        const openBtn = document.createElement("button");
+        openBtn.type = "button"; openBtn.className = "sec sm"; openBtn.textContent = "Buka";
+        openBtn.onclick = () => loadDriveFolders(f.id);
+        const pickBtn = document.createElement("button");
+        pickBtn.type = "button"; pickBtn.className = "sm"; pickBtn.textContent = "Pilih Folder";
+        pickBtn.onclick = () => {
+          $("lname").value = f.name;
+          $("lpath").value = f.gdrive_uri;
+          $("lib-msg").textContent = `Folder "${f.name}" (${f.gdrive_uri}) dipilih — klik Tambah Library & Scan Media.`;
+        };
+        btns.append(openBtn, pickBtn);
+        li.append(left, btns);
+        $("gd-folders").appendChild(li);
+      }
+    }
+
+    $("gd-mode").onchange = () => {
+      const isSa = $("gd-mode").value === "service_account";
+      $("gd-oauth-form").hidden = isSa;
+      $("gd-sa-form").hidden = !isSa;
+    };
+
+    $("btn-gd-authurl").onclick = async () => {
+      const cid = $("gd-cid").value.trim();
+      if (!cid) { $("gd-msg").textContent = "Isi Google OAuth Client ID dulu."; return; }
+      const r = await fetch("/Integrations/GoogleDrive/AuthUrl", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({ client_id: cid, redirect_uri: "http://localhost" })
+      });
+      const d = await r.json();
+      if (!r.ok) { $("gd-msg").textContent = d.message || "Gagal membuat link"; return; }
+      $("gd-authlink-wrap").innerHTML = `<a href="${d.auth_url}" target="_blank" rel="noopener">Klik di sini untuk login Google → salin parameter code=... dari address bar</a>`;
+    };
+
+    $("btn-gd-exchange").onclick = async () => {
+      $("gd-msg").textContent = "Menukar authorization code...";
+      const r = await fetch("/Integrations/GoogleDrive/ExchangeCode", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          client_id: $("gd-cid").value,
+          client_secret: $("gd-csec").value,
+          code: $("gd-code").value,
+          redirect_uri: "http://localhost"
+        })
+      });
+      const d = await r.json();
+      if (!r.ok) { $("gd-msg").textContent = d.message || "Gagal tukar code"; return; }
+      $("gd-msg").textContent = `Google Drive terhubung (${d.account_email || "OAuth2"})!`;
+      loadGDriveStatus(false);
+    };
+
+    $("gd-oauth-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("gd-msg").textContent = "Menyimpan & memverifikasi OAuth2...";
+      const r = await fetch("/Integrations/GoogleDrive", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          mode: "oauth2",
+          client_id: $("gd-cid").value,
+          client_secret: $("gd-csec").value,
+          refresh_token: $("gd-rtok").value,
+          verify: true
+        })
+      });
+      const d = await r.json();
+      $("gd-msg").textContent = r.ok ? `Terhubung ke Google Drive (${d.account_email || "OAuth2"})!` : (d.message || "Gagal");
+      if (r.ok) loadGDriveStatus(false);
+    };
+
+    $("gd-sa-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("gd-msg").textContent = "Menyimpan & memverifikasi Service Account...";
+      const r = await fetch("/Integrations/GoogleDrive", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          mode: "service_account",
+          service_account_json: $("gd-sa-json").value,
+          verify: true
+        })
+      });
+      const d = await r.json();
+      $("gd-msg").textContent = r.ok ? `Service Account aktif (${d.account_email || ""})!` : (d.message || "Gagal");
+      if (r.ok) loadGDriveStatus(false);
+    };
+
+    $("btn-gd-verify").onclick = () => loadGDriveStatus(true);
+    $("btn-gd-root").onclick = () => loadDriveFolders("root");
+    $("btn-gd-disconnect").onclick = async () => {
+      await fetch("/Integrations/GoogleDrive", { method: "DELETE", headers: authHeaders() });
+      $("gd-msg").textContent = "Koneksi Google Drive diputus.";
+      loadGDriveStatus(false);
+    };
+
     async function loadLibs() {
-      const r = await fetch("/Libraries", { headers: { Authorization: `Bearer ${token}` } });
+      const r = await fetch("/Libraries", { headers: authHeaders() });
       const libs = await r.json();
       $("lib-list").innerHTML = "";
       for (const l of libs) {
         const li = document.createElement("li");
         li.innerHTML = `<strong>${l.name}</strong> (<code>${l.path}</code>) — ${l.item_count} item `;
         const b = document.createElement("button");
-        b.className = "sec"; b.textContent = "Scan";
+        b.className = "sec sm"; b.textContent = "Scan";
         b.onclick = async () => {
           $("lib-msg").textContent = `Memindai ${l.name}...`;
-          const sr = await fetch(`/Libraries/${l.id}/Scan`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+          const sr = await fetch(`/Libraries/${l.id}/Scan`, { method: "POST", headers: authHeaders() });
           const rep = await sr.json();
-          $("lib-msg").textContent = sr.ok ? `Scan selesai: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} series, ${rep.artwork_fetched} thumbnail.` : (rep.message || "Gagal scan");
+          $("lib-msg").textContent = sr.ok
+            ? `Scan selesai: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} series, ${rep.subtitles_indexed} subtitle, ${rep.artwork_fetched} thumbnail.`
+            : (rep.message || "Gagal scan");
           loadLibs();
         };
         li.appendChild(b);
@@ -129,14 +325,17 @@
       $("lib-msg").textContent = "Menambahkan library...";
       const r = await fetch("/Libraries", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        headers: authHeaders(true),
         body: JSON.stringify({ name: $("lname").value, path: $("lpath").value, kind: $("lkind").value })
       });
       const d = await r.json();
       if (!r.ok) { $("lib-msg").textContent = d.message || "Gagal menambah library"; return; }
-      $("lib-msg").textContent = `Library "${d.name}" dibuat. Memindai...`;
-      await fetch(`/Libraries/${d.id}/Scan`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
-      $("lib-msg").textContent = `Library "${d.name}" siap dipakai di player!`;
+      $("lib-msg").textContent = `Library "${d.name}" dibuat (${d.path}). Memindai media...`;
+      const sr = await fetch(`/Libraries/${d.id}/Scan`, { method: "POST", headers: authHeaders() });
+      const rep = await sr.json();
+      $("lib-msg").textContent = sr.ok
+        ? `Siap! ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} series, ${rep.subtitles_indexed} subtitle.`
+        : (rep.message || "Library tersimpan, namun scan gagal — cek kredensial Google Drive.");
       $("lib-form").reset();
       loadLibs();
     };
