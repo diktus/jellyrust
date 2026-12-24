@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>JellyRust STB Server</title>
+  <style>
+    :root { color-scheme: dark; --bg: #0d0f12; --card: #151920; --line: #28303d; --ink: #f2efe9; --muted: #9aa3b2; --accent: #e59a3c; accent-color: var(--accent); }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; padding: 2rem 1rem; }
+    main { max-width: 720px; margin: 0 auto; display: grid; gap: 1.25rem; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.5rem; }
+    h1, h2 { margin: 0 0 .5rem; }
+    h1 { font-size: 1.5rem; display: flex; align-items: center; gap: .6rem; }
+    .badge { font-size: .75rem; background: rgba(229,154,60,.16); color: var(--accent); border: 1px solid rgba(229,154,60,.4); border-radius: 999px; padding: .15rem .6rem; }
+    p, li { color: var(--muted); margin: .25rem 0; }
+    code { color: var(--ink); background: #0b0d10; padding: .15rem .4rem; border-radius: 6px; font-size: .88em; }
+    form { display: grid; gap: .65rem; margin-top: .75rem; }
+    input, select, button { font: inherit; padding: .6rem .8rem; border-radius: 8px; border: 1px solid var(--line); background: #0d0f12; color: var(--ink); }
+    button { background: var(--accent); color: #141008; border: none; font-weight: 700; cursor: pointer; }
+    button.sec { background: #1c222b; color: var(--ink); border: 1px solid var(--line); }
+    .row { display: flex; gap: .6rem; flex-wrap: wrap; }
+    .msg { font-size: .9rem; color: var(--accent); margin-top: .5rem; }
+    ul { padding-left: 1.2rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <section class="card">
+      <h1>JellyRust Server <span class="badge" id="mode-badge">Direct Play Only</span></h1>
+      <p id="server-info">Memuat status server...</p>
+    </section>
+
+    <section class="card" id="auth-card">
+      <h2>1. Daftar Admin / Masuk</h2>
+      <p>Akun pertama yang didaftarkan otomatis menjadi Administrator.</p>
+      <form id="auth-form">
+        <input id="u" placeholder="Username (mis. admin)" required />
+        <input id="p" type="password" placeholder="Password (min. 4 karakter)" required />
+        <div class="row">
+          <button type="submit" data-act="login">Masuk</button>
+          <button type="button" class="sec" id="btn-reg">Daftar Admin Baru</button>
+        </div>
+      </form>
+      <div class="msg" id="auth-msg"></div>
+    </section>
+
+    <section class="card" id="lib-card" hidden>
+      <h2>2. Kelola Folder Media di STB</h2>
+      <form id="lib-form">
+        <input id="lname" placeholder="Nama Library (mis. Movies / TV Shows)" required />
+        <input id="lpath" placeholder="Path Folder di STB (mis. /mnt/hdd/Movies)" required />
+        <select id="lkind">
+          <option value="movies">Movies</option>
+          <option value="shows">TV Shows (Season/Episode)</option>
+          <option value="music">Music</option>
+          <option value="mixed">Mixed</option>
+        </select>
+        <button type="submit">Tambah Folder &amp; Scan Media</button>
+      </form>
+      <div class="msg" id="lib-msg"></div>
+      <ul id="lib-list"></ul>
+    </section>
+
+    <section class="card">
+      <h2>Endpoint API Aktif</h2>
+      <ul>
+        <li><code>GET /health</code> · <code>GET /System/Info/Public</code></li>
+        <li><code>POST /Users/Register</code> · <code>POST /Users/AuthenticateByName</code></li>
+        <li><code>GET /Libraries</code> · <code>POST /Libraries/:id/Scan</code></li>
+        <li><code>GET /Items</code> · <code>GET /Shows</code> · <code>GET /Items/Resume</code></li>
+        <li><code>GET /Videos/:id/stream</code> (HTTP 206 Direct Play)</li>
+      </ul>
+    </section>
+  </main>
+
+  <script>
+    let token = "";
+    const $ = (id) => document.getElementById(id);
+
+    async function loadInfo() {
+      const r = await fetch("/System/Info/Public");
+      const d = await r.json();
+      $("server-info").textContent = `${d.server_name} v${d.version} · ID: ${d.id} · ffprobe: ${d.ffprobe_available ? "aktif" : "fallback"}`;
+      $("mode-badge").textContent = d.transcoding_enabled ? "Direct Play + Transcode" : "Direct Play Only (STB 1GB)";
+    }
+
+    async function doAuth(endpoint) {
+      $("auth-msg").textContent = "Memproses...";
+      const r = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username: $("u").value, password: $("p").value })
+      });
+      const d = await r.json();
+      if (!r.ok) { $("auth-msg").textContent = d.message || "Gagal"; return; }
+      token = d.access_token;
+      $("auth-msg").textContent = `Berhasil masuk sebagai ${d.user.username}${d.user.is_admin ? " (Admin)" : ""}.`;
+      $("lib-card").hidden = false;
+      loadLibs();
+    }
+
+    async function loadLibs() {
+      const r = await fetch("/Libraries", { headers: { Authorization: `Bearer ${token}` } });
+      const libs = await r.json();
+      $("lib-list").innerHTML = "";
+      for (const l of libs) {
+        const li = document.createElement("li");
+        li.innerHTML = `<strong>${l.name}</strong> (<code>${l.path}</code>) — ${l.item_count} item `;
+        const b = document.createElement("button");
+        b.className = "sec"; b.textContent = "Scan";
+        b.onclick = async () => {
+          $("lib-msg").textContent = `Memindai ${l.name}...`;
+          const sr = await fetch(`/Libraries/${l.id}/Scan`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+          const rep = await sr.json();
+          $("lib-msg").textContent = sr.ok ? `Scan selesai: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} series, ${rep.artwork_fetched} thumbnail.` : (rep.message || "Gagal scan");
+          loadLibs();
+        };
+        li.appendChild(b);
+        $("lib-list").appendChild(li);
+      }
+    }
+
+    $("auth-form").onsubmit = (e) => { e.preventDefault(); doAuth("/Users/AuthenticateByName"); };
+    $("btn-reg").onclick = () => doAuth("/Users/Register");
+    $("lib-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("lib-msg").textContent = "Menambahkan library...";
+      const r = await fetch("/Libraries", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ name: $("lname").value, path: $("lpath").value, kind: $("lkind").value })
+      });
+      const d = await r.json();
+      if (!r.ok) { $("lib-msg").textContent = d.message || "Gagal menambah library"; return; }
+      $("lib-msg").textContent = `Library "${d.name}" dibuat. Memindai...`;
+      await fetch(`/Libraries/${d.id}/Scan`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
+      $("lib-msg").textContent = `Library "${d.name}" siap dipakai di player!`;
+      $("lib-form").reset();
+      loadLibs();
+    };
+
+    loadInfo();
+  </script>
+</body>
+</html>

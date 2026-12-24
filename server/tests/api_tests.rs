@@ -56,7 +56,39 @@ async fn end_to_end_auth_scan_range_stream_subtitle_and_progress() {
 
     let (app, _) = build_app(config).await.unwrap();
 
-    // 0. Verify /System/Info/Public reports transcoding_enabled = false
+    // 0. Verify GET / returns 200 OK (JSON by default, HTML for browsers) & /System/Info/Public reports transcoding_enabled = false
+    let root_json_resp = app
+        .clone()
+        .oneshot(Request::builder().method("GET").uri("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(root_json_resp.status(), StatusCode::OK);
+
+    let root_html_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/")
+                .header(header::ACCEPT, "text/html")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(root_html_resp.status(), StatusCode::OK);
+    let html_body = String::from_utf8(
+        root_html_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html_body.contains("JellyRust Server"));
+
     let info_resp = app
         .clone()
         .oneshot(

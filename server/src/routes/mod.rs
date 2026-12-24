@@ -17,7 +17,8 @@ use crate::state::AppState;
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
-        // System & Health
+        // Root status/setup UI, Health & System Info
+        .route("/", get(system::index))
         .route("/health", get(system::health))
         .route("/System/Info/Public", get(system::public_info))
         // Authentication & API keys
