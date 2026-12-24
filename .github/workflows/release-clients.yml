@@ -13,6 +13,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build-macos:
@@ -97,10 +98,38 @@ jobs:
           Copy-Item "clients/windows-slint/target/release/jellyrust-windows-slint.exe" "$env:RUNNER_TEMP/dist-windows/JellyRust-Windows-Slint-x86_64.exe"
           Get-ChildItem "$env:RUNNER_TEMP/dist-windows"
 
+      - name: Upload unsigned Windows artifact
+        id: upload-unsigned-win
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-slint-unsigned
+          path: ${{ runner.temp }}/dist-windows/JellyRust-Windows-Slint-x86_64.exe
+
+      - name: Sign Windows Slint binary with SignPath.io (when configured)
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID || vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'jellyrust' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || '' }}
+          github-artifact-id: ${{ steps.upload-unsigned-win.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: ${{ runner.temp }}/signed-windows
+
+      - name: Replace unsigned binary with SignPath-signed binary
+        if: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+        shell: pwsh
+        run: |
+          $signed = Get-ChildItem -Path "$env:RUNNER_TEMP/signed-windows" -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $signed) { Write-Error "Signed .exe not found"; exit 1 }
+          Copy-Item $signed.FullName "$env:RUNNER_TEMP/dist-windows/JellyRust-Windows-Slint-x86_64.exe" -Force
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-slint-client
-          path: ${{ runner.temp }}/dist-windows/*
+          path: ${{ runner.temp }}/dist-windows/JellyRust-Windows-Slint-x86_64.exe
 
   build-android:
     name: Build Android Kotlin Client (.apk)

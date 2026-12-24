@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath.io Artifact Configuration untuk JellyRust Windows Slint.
+  Karena GitHub Actions `actions/upload-artifact@v4` membungkus file ke dalam arsip ZIP,
+  root element harus berupa <zip-file> yang berisi PE executable `JellyRust-Windows-Slint-x86_64.exe`.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="JellyRust-Windows-Slint-x86_64.exe" />
+  </zip-file>
+</artifact-configuration>

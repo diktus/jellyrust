@@ -1,0 +1,129 @@
+name: Build & Sign Windows Slint via SignPath.io
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach signed Windows Slint binary"
+        required: true
+        default: "v0.1.0"
+      signing_policy_slug:
+        description: "Optional override for SignPath signing policy slug (defaults to vars.SIGNPATH_SIGNING_POLICY_SLUG or 'test-signing')"
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  build-windows-slint:
+    name: Build Unsigned Windows Slint (.exe)
+    runs-on: windows-latest
+    outputs:
+      artifact_id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build JellyRust Windows Slint (Release)
+        shell: pwsh
+        run: |
+          cargo build --manifest-path clients/windows-slint/Cargo.toml --release
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/unsigned-windows" | Out-Null
+          Copy-Item "clients/windows-slint/target/release/jellyrust-windows-slint.exe" "$env:RUNNER_TEMP/unsigned-windows/JellyRust-Windows-Slint-x86_64.exe"
+          Get-ChildItem "$env:RUNNER_TEMP/unsigned-windows"
+
+      - name: Upload unsigned artifact for SignPath.io
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-slint-unsigned
+          path: ${{ runner.temp }}/unsigned-windows/JellyRust-Windows-Slint-x86_64.exe
+          if-no-files-found: error
+
+  sign-and-publish-windows:
+    name: Sign with SignPath.io & Upload to Release
+    needs: build-windows-slint
+    runs-on: windows-latest
+    steps:
+      - name: Validate SignPath configuration
+        shell: pwsh
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORG_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID || vars.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_API_TOKEN)) {
+            Write-Error "Missing GitHub Secret: SIGNPATH_API_TOKEN. Tambahkan di Settings -> Secrets and variables -> Actions."
+            exit 1
+          }
+          if ([string]::IsNullOrWhiteSpace($env:SIGNPATH_ORG_ID)) {
+            Write-Error "Missing GitHub Variable/Secret: SIGNPATH_ORGANIZATION_ID. Tambahkan di Settings -> Secrets and variables -> Actions."
+            exit 1
+          }
+
+      - name: Submit signing request to SignPath.io
+        id: signpath
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID || vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'jellyrust' }}
+          signing-policy-slug: ${{ inputs.signing_policy_slug || vars.SIGNPATH_SIGNING_POLICY_SLUG || 'test-signing' }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG || '' }}
+          github-artifact-id: ${{ needs.build-windows-slint.outputs.artifact_id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 600
+          output-artifact-directory: ${{ runner.temp }}/signed-windows
+
+      - name: Verify Authenticode signature on signed binary
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "$env:RUNNER_TEMP/signed-windows" -Filter "*.exe" -Recurse | Select-Object -First 1
+          if (-not $exe) {
+            Write-Error "Signed .exe not found in $env:RUNNER_TEMP/signed-windows"
+            exit 1
+          }
+          Write-Host "Found signed binary: $($exe.FullName) ($($exe.Length) bytes)"
+          $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+          $sig | Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+          if (-not $sig.SignerCertificate) {
+            Write-Error "No Authenticode SignerCertificate found on signed executable!"
+            exit 1
+          }
+          # Normalize output filename
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/release-windows" | Out-Null
+          Copy-Item $exe.FullName "$env:RUNNER_TEMP/release-windows/JellyRust-Windows-Slint-x86_64.exe"
+          (Get-FileHash "$env:RUNNER_TEMP/release-windows/JellyRust-Windows-Slint-x86_64.exe" -Algorithm SHA256).Hash |
+            Out-File "$env:RUNNER_TEMP/release-windows/JellyRust-Windows-Slint-x86_64.exe.sha256" -Encoding ascii
+
+      - name: Upload signed Windows Slint artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-slint-signed
+          path: ${{ runner.temp }}/release-windows/*
+
+      - name: Attach signed Windows Slint binary to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          $tag = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG)) { $env:INPUT_TAG } else { $env:REF_NAME }
+          if (-not $tag) { $tag = "v0.1.0" }
+
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "JellyRust $tag — Server & Client Apps" --notes "Signed Windows Slint client via SignPath.io."
+          }
+
+          gh release upload $tag `
+            "$env:RUNNER_TEMP/release-windows/JellyRust-Windows-Slint-x86_64.exe" `
+            "$env:RUNNER_TEMP/release-windows/JellyRust-Windows-Slint-x86_64.exe.sha256" `
+            --clobber
+          Write-Host "Uploaded SignPath-signed JellyRust-Windows-Slint-x86_64.exe to release $tag"
