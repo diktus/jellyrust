@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import AVKit
 import CoreMedia
@@ -12,6 +13,34 @@ private struct LiveAVCodecInfo {
     var bitrate: Int64?
 }
 
+/// Direct AppKit AVPlayerView wrapper (bypasses SwiftUI's _AVKit_SwiftUI bridge which crashes
+/// with getSuperclassMetadata in SwiftPM-packaged macOS apps) and enables native macOS
+/// fullscreen + Picture-in-Picture controls.
+private struct NativeAVPlayerView: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.player = player
+        view.controlsStyle = .floating
+        view.showsFullScreenToggleButton = true
+        view.allowsPictureInPicturePlayback = true
+        view.updatesNowPlayingInfoCenter = true
+        return view
+    }
+
+    func updateNSView(_ nsView: AVPlayerView, context: Context) {
+        if nsView.player !== player {
+            nsView.player = player
+        }
+    }
+
+    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
+        nsView.player?.pause()
+        nsView.player = nil
+    }
+}
+
 struct PlayerView: View {
     @Environment(AppState.self) private var state
     let request: PlaybackRequest
@@ -22,6 +51,9 @@ struct PlayerView: View {
     @State private var player: AVPlayer = AVPlayer()
     @State private var selectedSubtitleId: String? = nil
     @State private var timeObserver: Any? = nil
+    @State private var statusObservation: NSKeyValueObservation? = nil
+    @State private var playbackError: String? = nil
+    @State private var copiedBanner: Bool = false
     @State private var showCodecPanel: Bool = false
     @State private var liveCodec = LiveAVCodecInfo()
 
@@ -101,6 +133,18 @@ struct PlayerView: View {
                     }
                     .buttonStyle(.plain)
 
+                    Button {
+                        Task { await copyStreamURL() }
+                    } label: {
+                        Label(copiedBanner ? "Link Disalin" : "Salin Link VLC", systemImage: copiedBanner ? "checkmark" : "link")
+                            .font(.caption.bold())
+                            .foregroundStyle(copiedBanner ? CinemaColors.watchedGreen : .white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
                     if let next = request.nextQueue.first {
                         Button {
                             Task {
@@ -145,8 +189,40 @@ struct PlayerView: View {
                 .overlay(alignment: .bottom) { Divider().overlay(CinemaColors.border) }
 
                 ZStack(alignment: .topTrailing) {
-                    VideoPlayer(player: player)
+                    NativeAVPlayerView(player: player)
                         .frame(minWidth: 920, minHeight: 540)
+
+                    // Friendly fallback notice if AVPlayer cannot decode container (e.g. MKV/DTS)
+                    if let err = playbackError {
+                        VStack(spacing: 12) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 32))
+                                .foregroundStyle(.yellow)
+                            Text("Format \(item.container.uppercased()) tidak didukung langsung oleh AVPlayer macOS")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(CinemaColors.textSecondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 460)
+                            Button {
+                                Task { await copyStreamURL() }
+                            } label: {
+                                Label("Salin Link Direct Stream untuk IINA / VLC", systemImage: "doc.on.doc")
+                                    .fontWeight(.bold)
+                                    .foregroundStyle(CinemaColors.playWhiteInk)
+                                    .padding(.horizontal, 18)
+                                    .padding(.vertical, 10)
+                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(24)
+                        .background(Color(red: 0.06, green: 0.08, blue: 0.12).opacity(0.94), in: RoundedRectangle(cornerRadius: 16))
+                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaColors.border, lineWidth: 1))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
 
                     // Floating Translucent Codec Info HUD Card
                     if showCodecPanel {
@@ -215,7 +291,18 @@ struct PlayerView: View {
         }
     }
 
+    private func copyStreamURL() async {
+        guard let client = state.client,
+              let url = await client.streamURL(itemId: item.id, mode: mode) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        copiedBanner = true
+        try? await Task.sleep(for: .seconds(2))
+        copiedBanner = false
+    }
+
     private func loadStream() async {
+        playbackError = nil
         guard let client = state.client,
               let url = await client.streamURL(itemId: item.id, mode: mode)
         else { return }
@@ -223,6 +310,17 @@ struct PlayerView: View {
         let headers = await client.authHeaders()
         let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let playerItem = AVPlayerItem(asset: asset)
+
+        statusObservation?.invalidate()
+        statusObservation = playerItem.observe(\.status, options: [.new]) { pItem, _ in
+            if pItem.status == .failed {
+                let msg = pItem.error?.localizedDescription
+                    ?? "macOS AVPlayer mendukung MP4/MOV (H.264/HEVC). Untuk MKV, salin link stream dan buka di IINA atau VLC."
+                Task { @MainActor in
+                    self.playbackError = msg
+                }
+            }
+        }
 
         player.replaceCurrentItem(with: playerItem)
         if request.resume && item.hasResume {
@@ -306,7 +404,10 @@ struct PlayerView: View {
     }
 
     private func cleanupPlayer() {
+        statusObservation?.invalidate()
+        statusObservation = nil
         player.pause()
+        player.replaceCurrentItem(with: nil)
         if let obs = timeObserver {
             player.removeTimeObserver(obs)
             timeObserver = nil

@@ -7,6 +7,11 @@ on:
         description: "GitHub Release tag to publish macOS & Linux Slint player builds"
         required: true
         default: "v0.1.0"
+      build_linux:
+        description: "Also build Linux Slint (x86_64 + ARM64)"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -22,6 +27,18 @@ jobs:
       - name: Build JellyRustMac with SwiftPM (Release)
         working-directory: clients/macos-swift
         run: swift build -c release
+
+      - name: Verify AVKit & AVFoundation linkage
+        working-directory: clients/macos-swift
+        run: |
+          BIN_PATH="$(swift build -c release --show-bin-path)/JellyRustMac"
+          echo "=== otool -L JellyRustMac ==="
+          otool -L "$BIN_PATH"
+          otool -L "$BIN_PATH" | grep -q "AVKit.framework" || { echo "ERROR: AVKit.framework not linked!"; exit 1; }
+          otool -L "$BIN_PATH" | grep -q "AVFoundation.framework" || { echo "ERROR: AVFoundation.framework not linked!"; exit 1; }
+          if otool -L "$BIN_PATH" | grep -q "_AVKit_SwiftUI"; then
+            echo "WARNING: _AVKit_SwiftUI appeared in otool -L (unused by NativeAVPlayerView, AVKit.framework is linked)"
+          fi
 
       - name: Package JellyRust.app, ZIP & DMG
         working-directory: clients/macos-swift
@@ -63,9 +80,9 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.2.2</string>
+            <string>0.2.3</string>
             <key>CFBundleVersion</key>
-            <string>4</string>
+            <string>5</string>
             <key>LSMinimumSystemVersion</key>
             <string>14.0</string>
             <key>NSHighResolutionCapable</key>
@@ -93,6 +110,7 @@ jobs:
 
   build-linux-slint:
     name: Build Linux Slint Player (${{ matrix.arch }})
+    if: ${{ inputs.build_linux }}
     strategy:
       fail-fast: false
       matrix:
@@ -182,6 +200,7 @@ jobs:
   publish-release:
     name: Publish macOS, Linux Slint & Latest Prebuilt Clients to GitHub Release
     needs: [build-macos, build-linux-slint]
+    if: ${{ always() && needs.build-macos.result == 'success' && (needs.build-linux-slint.result == 'success' || needs.build-linux-slint.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

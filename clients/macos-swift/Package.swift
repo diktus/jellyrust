@@ -15,6 +15,12 @@ let package = Package(
             path: "Sources/JellyRustMac",
             resources: [
                 .process("Resources"),
+            ],
+            linkerSettings: [
+                .linkedFramework("AVKit"),
+                .linkedFramework("AVFoundation"),
+                .linkedFramework("AppKit"),
+                .linkedFramework("CoreMedia"),
             ]
         ),
     ]
