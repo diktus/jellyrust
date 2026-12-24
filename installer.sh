@@ -67,19 +67,19 @@ if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/prebuilt/$ASSET_NAME" ]]; then
   echo "==> Menggunakan binary precompiled lokal: $SCRIPT_DIR/prebuilt/$ASSET_NAME"
   cp "$SCRIPT_DIR/prebuilt/$ASSET_NAME" "$TMP_BIN"
 else
+  RAW_URL="https://github.com/${GITHUB_REPO}/raw/${GITHUB_BRANCH}/prebuilt/${ASSET_NAME}"
   RELEASE_URL="https://github.com/${GITHUB_REPO}/releases/latest/download/${ASSET_NAME}"
-  RAW_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/${GITHUB_BRANCH}/prebuilt/${ASSET_NAME}"
 
-  echo "==> Mengunduh $ASSET_NAME dari GitHub Releases..."
+  echo "==> Mengunduh $ASSET_NAME (100% static musl) dari GitHub..."
   if command -v curl >/dev/null 2>&1; then
-    if ! curl -fL --progress-bar "$RELEASE_URL" -o "$TMP_BIN"; then
-      echo "==> Fallback: mengunduh dari branch repository ($RAW_URL)..."
-      curl -fL --progress-bar "$RAW_URL" -o "$TMP_BIN"
+    if ! curl -fL --progress-bar "$RAW_URL" -o "$TMP_BIN"; then
+      echo "==> Fallback: mencoba GitHub Releases ($RELEASE_URL)..."
+      curl -fL --progress-bar "$RELEASE_URL" -o "$TMP_BIN"
     fi
   elif command -v wget >/dev/null 2>&1; then
-    if ! wget -q --show-progress -O "$TMP_BIN" "$RELEASE_URL"; then
-      echo "==> Fallback: mengunduh dari branch repository ($RAW_URL)..."
-      wget -q --show-progress -O "$TMP_BIN" "$RAW_URL"
+    if ! wget -q --show-progress -O "$TMP_BIN" "$RAW_URL"; then
+      echo "==> Fallback: mencoba GitHub Releases ($RELEASE_URL)..."
+      wget -q --show-progress -O "$TMP_BIN" "$RELEASE_URL"
     fi
   else
     echo "[ERROR] curl atau wget tidak ditemukan. Pasang dulu dengan: sudo apt-get install -y curl" >&2
