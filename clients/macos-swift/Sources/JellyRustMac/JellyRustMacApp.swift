@@ -6,7 +6,8 @@ struct JellyRustMacApp: App {
     @State private var appState = AppState()
 
     init() {
-        if let url = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png")
+            ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: url) {
             NSApplication.shared.applicationIconImage = icon
         }
