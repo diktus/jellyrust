@@ -12,7 +12,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "JellyRustMac",
-            path: "Sources/JellyRustMac"
+            path: "Sources/JellyRustMac",
+            resources: [
+                .process("Resources"),
+            ]
         ),
     ]
 )

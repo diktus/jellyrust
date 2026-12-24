@@ -1,7 +1,13 @@
 package dev.jellyrust.android
 
+import android.app.PictureInPictureParams
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -15,6 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.jellyrust.android.data.model.LibraryDto
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
@@ -32,6 +41,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    var isInPipMode by mutableStateOf(false)
+        private set
+
+    private var pipPlaybackActive: Boolean = false
+    private var pipAspectRatio: Rational = Rational(16, 9)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
@@ -40,8 +55,82 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             JellyRustTheme {
-                JellyRustAndroidApp()
+                JellyRustAndroidApp(
+                    isInPipMode = isInPipMode,
+                    onSetFullscreen = { fullscreen -> setImmersiveFullscreen(fullscreen) },
+                    onEnterPip = { ratio -> enterPopUpPipMode(ratio) },
+                    onUpdateAutoPip = { active, ratio -> updateAutoPip(active, ratio) },
+                )
             }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipMode = isInPictureInPictureMode
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipPlaybackActive && !isInPipMode && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            enterPopUpPipMode(pipAspectRatio)
+        }
+    }
+
+    private fun clampPipAspectRatio(ratio: Rational): Rational {
+        val value = if (ratio.denominator == 0) 16f / 9f else ratio.toFloat()
+        return when {
+            value < 0.45f -> Rational(1, 2)
+            value > 2.35f -> Rational(235, 100)
+            else -> ratio
+        }
+    }
+
+    private fun buildPipParams(ratio: Rational, autoEnter: Boolean): PictureInPictureParams {
+        val safeRatio = clampPipAspectRatio(ratio)
+        val builder = PictureInPictureParams.Builder().setAspectRatio(safeRatio)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(autoEnter)
+            builder.setSeamlessResizeEnabled(true)
+        }
+        return builder.build()
+    }
+
+    fun updateAutoPip(active: Boolean, ratio: Rational = Rational(16, 9)) {
+        pipPlaybackActive = active
+        pipAspectRatio = clampPipAspectRatio(ratio)
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                setPictureInPictureParams(buildPipParams(pipAspectRatio, active))
+            }
+        }
+    }
+
+    fun enterPopUpPipMode(ratio: Rational = pipAspectRatio): Boolean {
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            return false
+        }
+        pipAspectRatio = clampPipAspectRatio(ratio)
+        return runCatching {
+            enterPictureInPictureMode(buildPipParams(pipAspectRatio, pipPlaybackActive))
+        }.getOrDefault(false)
+    }
+
+    fun setImmersiveFullscreen(fullscreen: Boolean) {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (fullscreen) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 }
@@ -53,7 +142,12 @@ private data class ActivePlayback(
 )
 
 @Composable
-private fun JellyRustAndroidApp() {
+private fun JellyRustAndroidApp(
+    isInPipMode: Boolean,
+    onSetFullscreen: (Boolean) -> Unit,
+    onEnterPip: (Rational) -> Unit,
+    onUpdateAutoPip: (Boolean, Rational) -> Unit,
+) {
     val context = LocalContext.current
     val repository = remember { JellyRustRepository(context) }
     val scope = rememberCoroutineScope()
@@ -152,6 +246,8 @@ private fun JellyRustAndroidApp() {
     BackHandler(enabled = activePlayback != null || detailItem != null || activeSeriesDetail != null || activeTab != MainTab.HOME) {
         when {
             activePlayback != null -> {
+                onSetFullscreen(false)
+                onUpdateAutoPip(false, Rational(16, 9))
                 activePlayback = null
                 refreshCatalog()
             }
@@ -203,10 +299,16 @@ private fun JellyRustAndroidApp() {
                 resume = pb.resume,
                 nextQueue = pb.queue,
                 repository = repository,
+                isInPipMode = isInPipMode,
+                onSetFullscreen = onSetFullscreen,
+                onEnterPip = onEnterPip,
+                onUpdateAutoPip = onUpdateAutoPip,
                 onPlayNext = { nextItem, remaining ->
                     activePlayback = ActivePlayback(nextItem, resume = false, queue = remaining)
                 },
                 onClose = {
+                    onSetFullscreen(false)
+                    onUpdateAutoPip(false, Rational(16, 9))
                     activePlayback = null
                     refreshCatalog()
                     detailItem?.let { current ->
@@ -337,6 +439,8 @@ private fun JellyRustAndroidApp() {
                     }
                 },
                 onLogout = {
+                    onSetFullscreen(false)
+                    onUpdateAutoPip(false, Rational(16, 9))
                     repository.logout()
                     currentUser = null
                     detailItem = null

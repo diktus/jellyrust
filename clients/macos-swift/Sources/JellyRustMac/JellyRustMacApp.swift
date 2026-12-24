@@ -1,8 +1,16 @@
+import AppKit
 import SwiftUI
 
 @main
 struct JellyRustMacApp: App {
     @State private var appState = AppState()
+
+    init() {
+        if let url = Bundle.module.url(forResource: "AppIcon", withExtension: "png"),
+           let icon = NSImage(contentsOf: url) {
+            NSApplication.shared.applicationIconImage = icon
+        }
+    }
 
     var body: some Scene {
         WindowGroup("JellyRust") {

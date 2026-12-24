@@ -1,5 +1,12 @@
 package dev.jellyrust.android.ui.screens
 
+import android.util.Rational
+import android.view.View
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -7,8 +14,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -26,6 +37,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.StreamMode
@@ -100,12 +113,17 @@ private fun formatBitrate(bps: Long?): String {
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(
     item: MediaItemDto,
     resume: Boolean,
     nextQueue: List<MediaItemDto>,
     repository: JellyRustRepository,
+    isInPipMode: Boolean,
+    onSetFullscreen: (Boolean) -> Unit,
+    onEnterPip: (Rational) -> Unit,
+    onUpdateAutoPip: (Boolean, Rational) -> Unit,
     onPlayNext: (MediaItemDto, List<MediaItemDto>) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -114,7 +132,39 @@ fun PlayerScreen(
     var streamMode by remember(item.id) { mutableStateOf(StreamMode.DIRECT) }
     var showCodecPanel by remember(item.id) { mutableStateOf(false) }
     var liveCodec by remember(item.id) { mutableStateOf(LiveCodecInfo()) }
+    var isFullscreen by remember { mutableStateOf(false) }
+    var controlsVisible by remember { mutableStateOf(true) }
+    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var resizeBanner by remember { mutableStateOf<String?>(null) }
     val manager = remember { MediaPlayerManager(context, repository) }
+
+    val effWidth = liveCodec.width ?: item.width
+    val effHeight = liveCodec.height ?: item.height
+    val currentRatio = remember(effWidth, effHeight) {
+        if (effWidth != null && effHeight != null && effWidth > 0 && effHeight > 0) {
+            Rational(effWidth, effHeight)
+        } else {
+            Rational(16, 9)
+        }
+    }
+
+    // Press Back while in fullscreen exits fullscreen cleanly first before closing player
+    BackHandler(enabled = isFullscreen && !isInPipMode) {
+        isFullscreen = false
+        onSetFullscreen(false)
+    }
+
+    // Keep Android 12+ auto-PiP params synced with current video aspect ratio
+    LaunchedEffect(item.id, currentRatio) {
+        onUpdateAutoPip(true, currentRatio)
+    }
+
+    LaunchedEffect(resizeBanner) {
+        if (resizeBanner != null) {
+            delay(1500)
+            resizeBanner = null
+        }
+    }
 
     LaunchedEffect(item.id, streamMode) {
         val resumePos = when {
@@ -203,6 +253,8 @@ fun PlayerScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            onSetFullscreen(false)
+            onUpdateAutoPip(false, Rational(16, 9))
             val pos = manager.currentPositionSeconds()
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching { repository.reportStopped(item.id, pos) }
@@ -211,8 +263,6 @@ fun PlayerScreen(
         }
     }
 
-    val effWidth = liveCodec.width ?: item.width
-    val effHeight = liveCodec.height ?: item.height
     val effVideoCodec = liveCodec.videoCodec ?: prettyServerCodec(item.videoCodec)
     val effAudioCodec = liveCodec.audioCodec ?: prettyServerCodec(item.audioCodec)
     val effBitrate = liveCodec.bitrate ?: item.bitrate
@@ -229,126 +279,247 @@ fun PlayerScreen(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = manager.exoPlayer
-                    useController = true
+                    useController = !isInPipMode
                     keepScreenOn = true
+                    this.resizeMode = resizeMode
+                    setControllerVisibilityListener(
+                        PlayerView.ControllerVisibilityListener { visibility ->
+                            controlsVisible = visibility == View.VISIBLE
+                        }
+                    )
+                    // Wire ExoPlayer's built-in bottom-right fullscreen icon directly
+                    setFullscreenButtonClickListener { _ ->
+                        val next = !isFullscreen
+                        isFullscreen = next
+                        onSetFullscreen(next)
+                    }
+                }
+            },
+            update = { view ->
+                view.useController = !isInPipMode
+                view.resizeMode = resizeMode
+                if (isInPipMode) {
+                    view.hideController()
                 }
             },
         )
 
-        // Floating Translucent Cinema Overlay Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.85f), Color.Transparent)
-                    )
-                )
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            IconButton(
-                onClick = onClose,
+        // Aspect-ratio mode toast badge (Fit / Zoom / Fill)
+        if (!isInPipMode && resizeBanner != null) {
+            Surface(
+                color = Color(0xCC0C1018),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(1.dp, CinemaColors.AccentCyan.copy(alpha = 0.5f)),
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f)),
+                    .align(Alignment.Center)
+                    .padding(16.dp),
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Tutup",
-                    tint = Color.White,
-                )
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = displayItemTitle(item),
-                    style = MaterialTheme.typography.titleSmall,
+                    text = resizeBanner ?: "",
+                    style = MaterialTheme.typography.labelMedium,
                     color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val tech = listOfNotNull(
-                    resLabel.takeIf { it.isNotEmpty() },
-                    effVideoCodec,
-                    effAudioCodec,
-                    item.container.uppercase(),
-                    if (streamMode == StreamMode.DIRECT) "Direct Play" else "HLS",
-                ).joinToString(" · ")
-                Text(
-                    text = tech,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = CinemaColors.AccentCyanBright,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+        }
 
-            IconButton(
-                onClick = { showCodecPanel = !showCodecPanel },
+        // Floating Translucent Cinema Overlay Top Bar (hidden cleanly in Pop-up PiP mode)
+        AnimatedVisibility(
+            visible = !isInPipMode && (controlsVisible || showCodecPanel),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopCenter),
+        ) {
+            Row(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
+                    .fillMaxWidth()
                     .background(
-                        if (showCodecPanel) CinemaColors.AccentCyan.copy(alpha = 0.35f)
-                        else Color.Black.copy(alpha = 0.45f)
-                    ),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Info,
-                    contentDescription = "Info Codec Film",
-                    tint = if (showCodecPanel) CinemaColors.AccentCyanBright else Color.White,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-
-            if (nextQueue.isNotEmpty()) {
-                FilledTonalButton(
-                    onClick = { onPlayNext(nextQueue.first(), nextQueue.drop(1)) },
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = CinemaColors.AccentCyan.copy(alpha = 0.22f),
-                        contentColor = CinemaColors.AccentCyanBright,
-                    ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text("Berikutnya", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(16.dp))
-                }
-            }
-
-            if (repository.transcodingEnabled) {
-                Surface(
-                    onClick = {
-                        streamMode = if (streamMode == StreamMode.DIRECT) StreamMode.HLS else StreamMode.DIRECT
-                    },
-                    color = Color.White.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(16.dp),
-                ) {
-                    Text(
-                        text = if (streamMode == StreamMode.DIRECT) "Direct" else "HLS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.86f), Color.Transparent)
+                        )
                     )
+                    .then(if (!isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isFullscreen) {
+                            isFullscreen = false
+                            onSetFullscreen(false)
+                        }
+                        onClose()
+                    },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Tutup",
+                        tint = Color.White,
+                    )
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = displayItemTitle(item),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val tech = listOfNotNull(
+                        resLabel.takeIf { it.isNotEmpty() },
+                        effVideoCodec,
+                        effAudioCodec,
+                        item.container.uppercase(),
+                        if (streamMode == StreamMode.DIRECT) "Direct Play" else "HLS",
+                    ).joinToString(" · ")
+                    Text(
+                        text = tech,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaColors.AccentCyanBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                // Cycle video screen fit: Fit -> Zoom -> Fill
+                IconButton(
+                    onClick = {
+                        val (nextMode, label) = when (resizeMode) {
+                            AspectRatioFrameLayout.RESIZE_MODE_FIT ->
+                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Layar: Zoom (Penuh)"
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM ->
+                                AspectRatioFrameLayout.RESIZE_MODE_FILL to "Layar: Stretch"
+                            else ->
+                                AspectRatioFrameLayout.RESIZE_MODE_FIT to "Layar: Fit (Asli)"
+                        }
+                        resizeMode = nextMode
+                        resizeBanner = label
+                    },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AspectRatio,
+                        contentDescription = "Ubah Skala Layar",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                // Pop-up Screen (Picture-in-Picture) button
+                IconButton(
+                    onClick = {
+                        showCodecPanel = false
+                        onEnterPip(currentRatio)
+                    },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PictureInPictureAlt,
+                        contentDescription = "Pop-up Screen (PiP)",
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                // Fullscreen Landscape Toggle button
+                IconButton(
+                    onClick = {
+                        val next = !isFullscreen
+                        isFullscreen = next
+                        onSetFullscreen(next)
+                    },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isFullscreen) CinemaColors.AccentCyan.copy(alpha = 0.35f)
+                            else Color.Black.copy(alpha = 0.48f)
+                        ),
+                ) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        contentDescription = if (isFullscreen) "Keluar Layar Penuh" else "Layar Penuh",
+                        tint = if (isFullscreen) CinemaColors.AccentCyanBright else Color.White,
+                        modifier = Modifier.size(21.dp),
+                    )
+                }
+
+                // Codec Info HUD button
+                IconButton(
+                    onClick = { showCodecPanel = !showCodecPanel },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (showCodecPanel) CinemaColors.AccentCyan.copy(alpha = 0.35f)
+                            else Color.Black.copy(alpha = 0.48f)
+                        ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Info,
+                        contentDescription = "Info Codec Film",
+                        tint = if (showCodecPanel) CinemaColors.AccentCyanBright else Color.White,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+
+                if (nextQueue.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = { onPlayNext(nextQueue.first(), nextQueue.drop(1)) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = CinemaColors.AccentCyan.copy(alpha = 0.22f),
+                            contentColor = CinemaColors.AccentCyanBright,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text("Next", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelSmall)
+                        Spacer(Modifier.width(2.dp))
+                        Icon(Icons.Rounded.SkipNext, contentDescription = null, modifier = Modifier.size(15.dp))
+                    }
+                }
+
+                if (repository.transcodingEnabled) {
+                    Surface(
+                        onClick = {
+                            streamMode = if (streamMode == StreamMode.DIRECT) StreamMode.HLS else StreamMode.DIRECT
+                        },
+                        color = Color.White.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Text(
+                            text = if (streamMode == StreamMode.DIRECT) "Direct" else "HLS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
 
         // Floating Translucent Codec Info HUD Card
-        if (showCodecPanel) {
+        if (!isInPipMode && showCodecPanel) {
             Surface(
                 color = Color(0xE80C1018),
                 shape = RoundedCornerShape(16.dp),
                 border = BorderStroke(1.dp, CinemaColors.AccentCyan.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 64.dp, end = 14.dp, start = 14.dp)
+                    .then(if (!isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                    .padding(top = 60.dp, end = 14.dp, start = 14.dp)
                     .widthIn(max = 320.dp),
             ) {
                 Column(
