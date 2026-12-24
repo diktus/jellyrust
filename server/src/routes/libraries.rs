@@ -149,3 +149,71 @@ pub async fn scan_library_route(
 
     Ok(Json(report))
 }
+
+pub async fn delete_library(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<serde_json::Value>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "Only server administrators can delete libraries".into(),
+        ));
+    }
+
+    let existing = sqlx::query_as::<_, (String, String)>(
+        "SELECT name, path FROM libraries WHERE id = ?",
+    )
+    .bind(&id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((name, path)) = existing else {
+        return Err(AppError::NotFound("Library not found".into()));
+    };
+
+    let mut tx = state.pool.begin().await?;
+
+    sqlx::query(
+        "DELETE FROM subtitles WHERE item_id IN (SELECT id FROM media_items WHERE library_id = ?)",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "DELETE FROM playback_progress WHERE item_id IN (SELECT id FROM media_items WHERE library_id = ?)",
+    )
+    .bind(&id)
+    .execute(&mut *tx)
+    .await?;
+
+    let removed_items = sqlx::query("DELETE FROM media_items WHERE library_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+    let removed_series = sqlx::query("DELETE FROM series WHERE library_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+    sqlx::query("DELETE FROM libraries WHERE id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+
+    tx.commit().await?;
+
+    Ok(Json(serde_json::json!({
+        "deleted": true,
+        "id": id,
+        "name": name,
+        "path": path,
+        "removed_items": removed_items,
+        "removed_series": removed_series,
+    })))
+}
+

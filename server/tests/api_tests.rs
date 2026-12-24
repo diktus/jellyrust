@@ -705,4 +705,175 @@ async fn webui_player_and_admin_routes() {
     assert!(admin_html.contains("/web"));
 }
 
+#[tokio::test]
+async fn delete_library_and_relink_same_folder() {
+    let media_dir = tempfile::tempdir().unwrap();
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+
+    let video_path = media_dir.path().join("Movie.One.2026.mp4");
+    tokio::fs::write(&video_path, b"0123456789ABCDEF")
+        .await
+        .unwrap();
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test Delete Library".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // Register admin
+    let reg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "admin".into(),
+                        password: "password123".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // Create + scan library
+    let lib_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Libraries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::to_vec(&CreateLibraryRequest {
+                        name: "Movies".into(),
+                        path: media_dir.path().to_string_lossy().to_string(),
+                        kind: LibraryKind::Movies,
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(lib_resp.status(), StatusCode::OK);
+    let lib: LibraryDto =
+        serde_json::from_slice(&lib_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    let scan_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Libraries/{}/Scan", lib.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan_resp.status(), StatusCode::OK);
+
+    // Delete the library
+    let del_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/Libraries/{}", lib.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_resp.status(), StatusCode::OK);
+    let del_json: serde_json::Value =
+        serde_json::from_slice(&del_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(del_json["deleted"], true);
+    assert_eq!(del_json["removed_items"], 1);
+
+    // Verify original media file on disk is untouched
+    assert!(video_path.exists());
+
+    // Verify items list is now empty
+    let items_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Items")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let items: ItemsResponse =
+        serde_json::from_slice(&items_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(items.items.len(), 0);
+
+    // Re-linking the exact same folder succeeds cleanly
+    let relink_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Libraries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::to_vec(&CreateLibraryRequest {
+                        name: "Movies Baru".into(),
+                        path: media_dir.path().to_string_lossy().to_string(),
+                        kind: LibraryKind::Movies,
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(relink_resp.status(), StatusCode::OK);
+
+    // Deleting a non-existent library returns 404
+    let missing_resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/Libraries/non-existent-id")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
+}
+
+
 

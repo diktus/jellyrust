@@ -9,7 +9,7 @@ pub mod streaming;
 pub mod system;
 
 use axum::{
-    routing::{get, post},
+    routing::{delete, get, post},
     Router,
 };
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -54,6 +54,7 @@ pub fn build_router(state: AppState) -> Router {
             "/Libraries",
             get(libraries::list_libraries).post(libraries::create_library),
         )
+        .route("/Libraries/:id", delete(libraries::delete_library))
         .route("/Libraries/:id/Scan", post(libraries::scan_library_route))
         // Media Items & Resume
         .route("/Items", get(items::list_items))

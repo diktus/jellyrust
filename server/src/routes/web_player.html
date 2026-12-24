@@ -185,6 +185,17 @@
     }
     .btn-ghost:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink-primary); }
 
+    .btn-danger {
+      background: rgba(232, 93, 93, 0.14);
+      color: #ff8e8e;
+      border-color: rgba(232, 93, 93, 0.36);
+    }
+    .btn-danger:hover {
+      background: var(--danger);
+      color: #fff;
+      border-color: var(--danger);
+    }
+
     .btn-sm { padding: 0.42rem 0.78rem; font-size: 0.82rem; }
     .btn-icon { width: 40px; height: 40px; padding: 0; border-radius: 999px; }
 
@@ -1691,7 +1702,7 @@
                 <option value="recent">Urut: Terbaru</option>
                 <option value="unwatched">Filter: Belum Ditonton</option>
               </select>` : ""}
-            ${state.user?.is_admin ? `<button id="btn-scan-this" class="btn btn-secondary btn-sm">Scan Library</button>` : ""}
+            ${state.user?.is_admin ? `<button id="btn-scan-this" class="btn btn-secondary btn-sm">Scan Library</button><button id="btn-del-this" class="btn btn-danger btn-sm">Hapus Library</button>` : ""}
           </div>
         </div>
         <div id="lib-grid" class="poster-grid"></div>
@@ -1713,6 +1724,11 @@
             scanBtn.textContent = "Scan Library";
           }
         };
+      }
+
+      const delBtn = $("btn-del-this");
+      if (delBtn) {
+        delBtn.onclick = () => deleteLibraryWithConfirm(lib, () => navigate({ type: "admin" }));
       }
 
       const grid = $("lib-grid");
@@ -2059,10 +2075,14 @@
       const paintLibs = () => {
         const ul = $("adm-lib-list");
         ul.innerHTML = "";
+        if (!state.libraries.length) {
+          ul.innerHTML = `<li style="color:var(--ink-muted);">Belum ada library yang ditautkan.</li>`;
+          return;
+        }
         state.libraries.forEach((l) => {
           const li = document.createElement("li");
-          li.innerHTML = `<span><strong>${esc(l.name)}</strong> <span class="pill">${esc(l.kind)}</span> <code>${esc(l.path)}</code> · ${l.item_count} item</span><button class="btn btn-secondary btn-sm">Scan Ulang</button>`;
-          const btn = li.querySelector("button");
+          li.innerHTML = `<span><strong>${esc(l.name)}</strong> <span class="pill">${esc(l.kind)}</span> <code>${esc(l.path)}</code> · ${l.item_count} item</span><div class="row"><button class="btn btn-secondary btn-sm" data-scan>Scan Ulang</button><button class="btn btn-danger btn-sm" data-del>Hapus</button></div>`;
+          const btn = li.querySelector("[data-scan]");
           btn.onclick = async () => {
             btn.disabled = true; btn.textContent = "Memindai...";
             try {
@@ -2075,6 +2095,11 @@
               btn.disabled = false; btn.textContent = "Scan Ulang";
             }
           };
+          const delBtn = li.querySelector("[data-del]");
+          delBtn.onclick = () => deleteLibraryWithConfirm(l, () => {
+            $("adm-lib-msg").textContent = `Library "${l.name}" dihapus dari server. Anda bisa menambahkan link folder baru sekarang.`;
+            paintLibs();
+          });
           ul.appendChild(li);
         });
       };
@@ -2105,6 +2130,21 @@
 
       loadGd(false);
       paintLibs();
+    }
+
+    async function deleteLibraryWithConfirm(lib, onDone) {
+      const ok = window.confirm(
+        `Hapus library "${lib.name}" (${lib.path})?\n\nFile video asli di Google Drive / disk lokal TIDAK akan terhapus — hanya tautan library dan indeks di JellyRust yang dihapus.`
+      );
+      if (!ok) return;
+      try {
+        const res = await api(`/Libraries/${encodeURIComponent(lib.id)}`, { method: "DELETE" });
+        showToast(`Library "${res.name}" dihapus (${res.removed_items} item dilepas).`);
+        await refreshCatalog();
+        if (onDone) onDone(res);
+      } catch (e) {
+        showToast(`Gagal menghapus library: ${e.message}`);
+      }
     }
 
     /* ================= FULLSCREEN VIDEO PLAYER ================= */

@@ -331,7 +331,24 @@
             : (rep.message || "Gagal scan");
           loadLibs();
         };
+        const del = document.createElement("button");
+        del.className = "sec sm";
+        del.style.marginLeft = ".35rem";
+        del.style.color = "#ff8e8e";
+        del.style.borderColor = "rgba(232,93,93,.4)";
+        del.textContent = "Hapus";
+        del.onclick = async () => {
+          if (!confirm(`Hapus library "${l.name}" (${l.path})?\nFile asli di Google Drive / disk lokal tidak akan terhapus.`)) return;
+          $("lib-msg").textContent = `Menghapus library ${l.name}...`;
+          const dr = await fetch(`/Libraries/${l.id}`, { method: "DELETE", headers: authHeaders() });
+          const d = await dr.json();
+          $("lib-msg").textContent = dr.ok
+            ? `Library "${d.name}" dihapus (${d.removed_items} item dilepas). Silakan tambah folder baru.`
+            : (d.message || "Gagal menghapus library");
+          loadLibs();
+        };
         li.appendChild(b);
+        li.appendChild(del);
         $("lib-list").appendChild(li);
       }
     }
