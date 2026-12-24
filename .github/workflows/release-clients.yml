@@ -1,0 +1,166 @@
+name: Build & Publish Client Apps to Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach compiled client & server binaries"
+        required: true
+        default: "v0.1.0"
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS Swift Client (.app + .dmg)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build JellyRustMac with SwiftPM (Release)
+        working-directory: clients/macos-swift
+        run: swift build -c release
+
+      - name: Package JellyRust.app & DMG
+        working-directory: clients/macos-swift
+        run: |
+          BIN_PATH="$(swift build -c release --show-bin-path)/JellyRustMac"
+          APP_DIR="$RUNNER_TEMP/JellyRust.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/JellyRustMac"
+          chmod +x "$APP_DIR/Contents/MacOS/JellyRustMac"
+
+          cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>en</string>
+            <key>CFBundleExecutable</key>
+            <string>JellyRustMac</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.jellyrust.macos</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>JellyRust</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>0.1.0</string>
+            <key>CFBundleVersion</key>
+            <string>1</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>14.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>NSAppTransportSecurity</key>
+            <dict>
+              <key>NSAllowsArbitraryLoads</key>
+              <true/>
+            </dict>
+          </dict>
+          </plist>
+          PLIST
+
+          # Ad-hoc code sign so macOS can launch after right-click -> Open
+          codesign --force --deep --sign - "$APP_DIR"
+
+          mkdir -p "$RUNNER_TEMP/dist-macos"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$RUNNER_TEMP/dist-macos/JellyRust-macOS-arm64.zip"
+          hdiutil create -volname "JellyRust" -srcfolder "$APP_DIR" -ov -format UDZO "$RUNNER_TEMP/dist-macos/JellyRust-macOS-arm64.dmg"
+          ls -lh "$RUNNER_TEMP/dist-macos"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-client
+          path: ${{ runner.temp }}/dist-macos/*
+
+  build-windows-slint:
+    name: Build Windows Slint Client (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build JellyRust Windows Slint (Release)
+        shell: pwsh
+        run: |
+          cargo build --manifest-path clients/windows-slint/Cargo.toml --release
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP/dist-windows" | Out-Null
+          Copy-Item "clients/windows-slint/target/release/jellyrust-windows-slint.exe" "$env:RUNNER_TEMP/dist-windows/JellyRust-Windows-Slint-x86_64.exe"
+          Get-ChildItem "$env:RUNNER_TEMP/dist-windows"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-slint-client
+          path: ${{ runner.temp }}/dist-windows/*
+
+  build-android:
+    name: Build Android Kotlin Client (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Build Android APK
+        working-directory: clients/android-kotlin
+        run: |
+          gradle assembleDebug --no-daemon
+          mkdir -p "$RUNNER_TEMP/dist-android"
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/dist-android/JellyRust-Android.apk"
+          ls -lh "$RUNNER_TEMP/dist-android"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-client
+          path: ${{ runner.temp }}/dist-android/*
+
+  publish-release:
+    name: Upload All Compiled Apps & Server Binaries to GitHub Release
+    needs: [build-macos, build-windows-slint, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Attach all client & STB server binaries to Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          fi
+
+          cp prebuilt/jellyrust-server-linux-aarch64 release-assets/
+          cp prebuilt/jellyrust-server-linux-armv7 release-assets/
+          cp prebuilt/jellyrust-server-linux-x86_64 release-assets/
+          cp prebuilt/SHA256SUMS.txt release-assets/
+          cp installer.sh release-assets/
+
+          ls -lh release-assets/
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "JellyRust $TAG — Server (Armbian STB) & Client Apps" --notes "Precompiled JellyRust Server (100% static musl for Armbian 1GB STB) and native client installers for Android, Windows (Slint), and macOS (Swift)."
+          fi
+
+          gh release upload "$TAG" release-assets/* --clobber
