@@ -142,4 +142,27 @@ data class PlaybackProgressDto(
     @SerialName("last_played_at") val lastPlayedAt: String,
 )
 
+@Serializable
+data class PublicSystemInfoDto(
+    val id: String,
+    @SerialName("server_name") val serverName: String,
+    val version: String,
+    @SerialName("product_name") val productName: String = "JellyRust",
+    @SerialName("transcoding_enabled") val transcodingEnabled: Boolean = false,
+    @SerialName("ffmpeg_available") val ffmpegAvailable: Boolean = false,
+    @SerialName("ffprobe_available") val ffprobeAvailable: Boolean = false,
+)
+
+@Serializable
+data class ScanReportDto(
+    @SerialName("library_id") val libraryId: String,
+    @SerialName("scanned_files") val scannedFiles: Int = 0,
+    @SerialName("added_items") val addedItems: Int = 0,
+    @SerialName("updated_items") val updatedItems: Int = 0,
+    @SerialName("series_indexed") val seriesIndexed: Int = 0,
+    @SerialName("subtitles_indexed") val subtitlesIndexed: Int = 0,
+    @SerialName("artwork_fetched") val artworkFetched: Int = 0,
+)
+
 enum class StreamMode { DIRECT, HLS }
+

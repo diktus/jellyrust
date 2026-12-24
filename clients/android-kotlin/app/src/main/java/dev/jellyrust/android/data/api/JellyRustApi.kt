@@ -8,9 +8,12 @@ import dev.jellyrust.android.data.model.LibraryDto
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.PlaybackProgressDto
 import dev.jellyrust.android.data.model.PlaybackProgressRequest
+import dev.jellyrust.android.data.model.PublicSystemInfoDto
+import dev.jellyrust.android.data.model.ScanReportDto
 import dev.jellyrust.android.data.model.SeasonDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
 import dev.jellyrust.android.data.model.SeriesListResponse
+import dev.jellyrust.android.data.model.UserDto
 import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.POST
@@ -18,14 +21,23 @@ import retrofit2.http.Path
 import retrofit2.http.Query
 
 interface JellyRustApi {
+    @GET("System/Info/Public")
+    suspend fun getPublicInfo(): PublicSystemInfoDto
+
     @POST("Users/Register")
     suspend fun register(@Body request: AuthenticateRequest): AuthResponse
 
     @POST("Users/AuthenticateByName")
     suspend fun login(@Body request: AuthenticateRequest): AuthResponse
 
+    @GET("Users/Me")
+    suspend fun me(): UserDto
+
     @GET("Libraries")
     suspend fun listLibraries(): List<LibraryDto>
+
+    @POST("Libraries/{id}/Scan")
+    suspend fun scanLibrary(@Path("id") libraryId: String): ScanReportDto
 
     @GET("Items")
     suspend fun listItems(
@@ -59,4 +71,7 @@ interface JellyRustApi {
 
     @POST("Sessions/Playing/Progress")
     suspend fun reportProgress(@Body request: PlaybackProgressRequest): PlaybackProgressDto
+
+    @POST("Sessions/Playing/Stopped")
+    suspend fun reportStopped(@Body request: PlaybackProgressRequest): PlaybackProgressDto
 }

@@ -1,179 +1,221 @@
 package dev.jellyrust.android.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Tv
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.jellyrust.android.data.model.LibraryDto
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
 import dev.jellyrust.android.data.model.SeriesDto
+import dev.jellyrust.android.ui.components.*
+import dev.jellyrust.android.ui.theme.CinemaColors
 
-@OptIn(ExperimentalMaterial3Api::class)
+enum class MainTab(val label: String) {
+    HOME("Beranda"),
+    LIBRARY("Pustaka"),
+    SHOWS("Serial TV"),
+    SEARCH("Cari"),
+}
+
 @Composable
 fun HomeScreen(
     username: String,
+    isAdmin: Boolean,
+    serverName: String,
+    activeTab: MainTab,
     libraries: List<LibraryDto>,
     selectedLibraryId: String?,
-    showingShowsTab: Boolean,
     shows: List<SeriesDto>,
     activeSeriesDetail: SeriesDetailDto?,
     selectedSeasonNumber: Int,
     resumeItems: List<MediaItemDto>,
-    items: List<MediaItemDto>,
+    allItems: List<MediaItemDto>,
+    searchQuery: String,
+    searchItems: List<MediaItemDto>,
+    searchShows: List<SeriesDto>,
+    isScanning: Boolean,
+    statusBanner: String?,
+    posterUrlFor: (String?) -> String?,
+    onSelectTab: (MainTab) -> Unit,
     onSelectLibrary: (String?) -> Unit,
-    onSelectShowsTab: () -> Unit,
     onOpenSeries: (String) -> Unit,
     onSelectSeason: (Int) -> Unit,
     onBackToShows: () -> Unit,
-    onRefreshThumb: (String) -> Unit,
-    onPlayItem: (MediaItemDto) -> Unit,
+    onOpenItemDetail: (MediaItemDto) -> Unit,
+    onPlayItem: (MediaItemDto, Boolean, List<MediaItemDto>) -> Unit,
+    onSearchQueryChange: (String) -> Unit,
+    onScanAll: () -> Unit,
+    onScanLibrary: (String) -> Unit,
+    onRefreshShowArtwork: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("JellyRust · $username") },
-                actions = {
-                    TextButton(onClick = onLogout) { Text("Keluar") }
-                },
-            )
-        }
-    ) { padding ->
-        LazyColumn(
+        containerColor = CinemaColors.Canvas,
+        bottomBar = {
+            NavigationBar(
+                containerColor = CinemaColors.Surface.copy(alpha = 0.96f),
+                tonalElevation = 0.dp,
+            ) {
+                NavigationBarItem(
+                    selected = activeTab == MainTab.HOME,
+                    onClick = { onSelectTab(MainTab.HOME) },
+                    icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
+                    label = { Text(MainTab.HOME.label) },
+                    colors = navBarItemColors(),
+                )
+                NavigationBarItem(
+                    selected = activeTab == MainTab.LIBRARY,
+                    onClick = { onSelectTab(MainTab.LIBRARY) },
+                    icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
+                    label = { Text(MainTab.LIBRARY.label) },
+                    colors = navBarItemColors(),
+                )
+                NavigationBarItem(
+                    selected = activeTab == MainTab.SHOWS,
+                    onClick = { onSelectTab(MainTab.SHOWS) },
+                    icon = { Icon(Icons.Rounded.Tv, contentDescription = null) },
+                    label = { Text(MainTab.SHOWS.label) },
+                    colors = navBarItemColors(),
+                )
+                NavigationBarItem(
+                    selected = activeTab == MainTab.SEARCH,
+                    onClick = { onSelectTab(MainTab.SEARCH) },
+                    icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    label = { Text(MainTab.SEARCH.label) },
+                    colors = navBarItemColors(),
+                )
+            }
+        },
+    ) { innerPadding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(bottom = innerPadding.calculateBottomPadding()),
         ) {
-            item {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    item {
-                        FilterChip(
-                            selected = !showingShowsTab && selectedLibraryId == null,
-                            onClick = { onSelectLibrary(null) },
-                            label = { Text("Semua") },
+            when (activeTab) {
+                MainTab.HOME -> NetflixHomeTab(
+                    username = username,
+                    isAdmin = isAdmin,
+                    serverName = serverName,
+                    libraries = libraries,
+                    shows = shows,
+                    resumeItems = resumeItems,
+                    allItems = allItems,
+                    isScanning = isScanning,
+                    posterUrlFor = posterUrlFor,
+                    onOpenLibrary = { libId ->
+                        onSelectLibrary(libId)
+                        onSelectTab(MainTab.LIBRARY)
+                    },
+                    onOpenSeries = { sid ->
+                        onSelectTab(MainTab.SHOWS)
+                        onOpenSeries(sid)
+                    },
+                    onOpenItemDetail = onOpenItemDetail,
+                    onPlayItem = { item, resume -> onPlayItem(item, resume, emptyList()) },
+                    onScanAll = onScanAll,
+                    onLogout = onLogout,
+                )
+
+                MainTab.LIBRARY -> LibraryGridTab(
+                    libraries = libraries,
+                    selectedLibraryId = selectedLibraryId,
+                    allItems = allItems,
+                    shows = shows,
+                    isAdmin = isAdmin,
+                    isScanning = isScanning,
+                    posterUrlFor = posterUrlFor,
+                    onSelectLibrary = onSelectLibrary,
+                    onOpenItemDetail = onOpenItemDetail,
+                    onOpenSeries = { sid ->
+                        onSelectTab(MainTab.SHOWS)
+                        onOpenSeries(sid)
+                    },
+                    onScanLibrary = onScanLibrary,
+                )
+
+                MainTab.SHOWS -> {
+                    if (activeSeriesDetail != null) {
+                        SeriesDetailView(
+                            detail = activeSeriesDetail,
+                            selectedSeasonNumber = selectedSeasonNumber,
+                            isAdmin = isAdmin,
+                            posterUrlFor = posterUrlFor,
+                            onBack = onBackToShows,
+                            onSelectSeason = onSelectSeason,
+                            onPlayEpisode = { ep, queue ->
+                                onPlayItem(ep, ep.playbackPositionSecs > 10.0 && !ep.played, queue)
+                            },
+                            onOpenEpisodeDetail = onOpenItemDetail,
+                            onRefreshArtwork = { onRefreshShowArtwork(activeSeriesDetail.series.id) },
                         )
-                    }
-                    item {
-                        FilterChip(
-                            selected = showingShowsTab,
-                            onClick = onSelectShowsTab,
-                            label = { Text("TV Shows & Seasons") },
-                        )
-                    }
-                    items(libraries) { lib ->
-                        FilterChip(
-                            selected = !showingShowsTab && selectedLibraryId == lib.id,
-                            onClick = { onSelectLibrary(lib.id) },
-                            label = { Text("${lib.name} (${lib.itemCount})") },
+                    } else {
+                        ShowsGridTab(
+                            shows = shows,
+                            posterUrlFor = posterUrlFor,
+                            onOpenSeries = onOpenSeries,
                         )
                     }
                 }
+
+                MainTab.SEARCH -> SearchTab(
+                    query = searchQuery,
+                    items = searchItems,
+                    shows = searchShows,
+                    posterUrlFor = posterUrlFor,
+                    onQueryChange = onSearchQueryChange,
+                    onOpenItemDetail = onOpenItemDetail,
+                    onOpenSeries = { sid ->
+                        onSelectTab(MainTab.SHOWS)
+                        onOpenSeries(sid)
+                    },
+                )
             }
 
-            if (showingShowsTab && activeSeriesDetail != null) {
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onBackToShows) { Text("← Semua TV Shows") }
-                        Text(activeSeriesDetail.series.name, style = MaterialTheme.typography.titleLarge)
-                        activeSeriesDetail.series.overview?.let { ov ->
-                            Text(
-                                ov,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(activeSeriesDetail.seasons) { season ->
-                                FilterChip(
-                                    selected = season.seasonNumber == selectedSeasonNumber,
-                                    onClick = { onSelectSeason(season.seasonNumber) },
-                                    label = { Text("${season.name} (${season.episodeCount})") },
-                                )
-                            }
-                        }
-                    }
-                }
-                val episodes = activeSeriesDetail.seasons
-                    .firstOrNull { it.seasonNumber == selectedSeasonNumber }
-                    ?.episodes
-                    .orEmpty()
-                items(episodes) { ep ->
-                    MediaItemCard(
-                        item = ep,
-                        modifier = Modifier.fillMaxWidth(),
-                        onRefreshThumb = { onRefreshThumb(ep.id) },
-                        onClick = { onPlayItem(ep) },
-                    )
-                }
-            } else if (showingShowsTab) {
-                item {
-                    Text("TV Shows", style = MaterialTheme.typography.titleMedium)
-                }
-                items(shows) { show ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenSeries(show.id) },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text(show.name, style = MaterialTheme.typography.titleSmall)
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "${show.seasonCount} Season · ${show.episodeCount} Episode",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            show.overview?.let {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    it,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            } else {
-                if (resumeItems.isNotEmpty() && selectedLibraryId == null) {
-                    item {
-                        Text("Lanjutkan Menonton", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            items(resumeItems) { item ->
-                                MediaItemCard(
-                                    item = item,
-                                    modifier = Modifier.width(230.dp),
-                                    onRefreshThumb = { onRefreshThumb(item.id) },
-                                    onClick = { onPlayItem(item) },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                item {
-                    Text("Katalog Media", style = MaterialTheme.typography.titleMedium)
-                }
-
-                items(items) { item ->
-                    MediaItemCard(
-                        item = item,
-                        modifier = Modifier.fillMaxWidth(),
-                        onRefreshThumb = { onRefreshThumb(item.id) },
-                        onClick = { onPlayItem(item) },
+            if (!statusBanner.isNullOrBlank()) {
+                Surface(
+                    color = CinemaColors.SurfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CinemaColors.AccentCyan.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Text(
+                        text = statusBanner,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CinemaColors.TextPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                     )
                 }
             }
@@ -182,46 +224,874 @@ fun HomeScreen(
 }
 
 @Composable
-private fun MediaItemCard(
-    item: MediaItemDto,
-    modifier: Modifier = Modifier,
-    onRefreshThumb: () -> Unit,
-    onClick: () -> Unit,
+private fun navBarItemColors() = NavigationBarItemDefaults.colors(
+    selectedIconColor = CinemaColors.AccentCyanBright,
+    selectedTextColor = CinemaColors.AccentCyanBright,
+    indicatorColor = CinemaColors.AccentCyan.copy(alpha = 0.16f),
+    unselectedIconColor = CinemaColors.TextSecondary,
+    unselectedTextColor = CinemaColors.TextSecondary,
+)
+
+@Composable
+private fun NetflixHomeTab(
+    username: String,
+    isAdmin: Boolean,
+    serverName: String,
+    libraries: List<LibraryDto>,
+    shows: List<SeriesDto>,
+    resumeItems: List<MediaItemDto>,
+    allItems: List<MediaItemDto>,
+    isScanning: Boolean,
+    posterUrlFor: (String?) -> String?,
+    onOpenLibrary: (String) -> Unit,
+    onOpenSeries: (String) -> Unit,
+    onOpenItemDetail: (MediaItemDto) -> Unit,
+    onPlayItem: (MediaItemDto, Boolean) -> Unit,
+    onScanAll: () -> Unit,
+    onLogout: () -> Unit,
 ) {
-    Card(
-        modifier = modifier.clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    val heroItem = resumeItems.firstOrNull()
+        ?: allItems.firstOrNull { it.kind == "movie" && it.hasPoster }
+        ?: allItems.firstOrNull { it.kind == "movie" }
+        ?: allItems.firstOrNull()
+    val heroShow = if (heroItem == null) shows.firstOrNull() else null
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        // 1. Full-Bleed Netflix-style Hero Spotlight + Top Brand Chrome
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(455.dp),
+            ) {
+                when {
+                    heroItem != null -> {
+                        CinemaPosterImage(
+                            url = posterUrlFor(heroItem.posterUrl),
+                            title = displayItemTitle(heroItem),
+                            badgeLabel = "Pilihan",
+                            modifier = Modifier.fillMaxSize(),
+                            showFallbackTitle = false,
+                        )
+                    }
+                    heroShow != null -> {
+                        CinemaPosterImage(
+                            url = posterUrlFor(heroShow.posterUrl),
+                            title = heroShow.name,
+                            badgeLabel = "Serial TV",
+                            modifier = Modifier.fillMaxSize(),
+                            showFallbackTitle = false,
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color(0xFF0C2230), CinemaColors.Canvas)
+                                    )
+                                ),
+                        )
+                    }
+                }
+
+                // Multi-stop cinema scrim
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.72f),
+                                    0.24f to Color.Black.copy(alpha = 0.18f),
+                                    0.60f to CinemaColors.Canvas.copy(alpha = 0.48f),
+                                    0.86f to CinemaColors.Canvas.copy(alpha = 0.94f),
+                                    1.0f to CinemaColors.Canvas,
+                                )
+                            )
+                        ),
+                )
+
+                // Translucent Top App Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(CinemaColors.AccentCyanBright, Color(0xFF0070A0))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = Color(0xFF03131B),
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "JellyRust",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = serverName,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CinemaColors.TextSecondary,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (isAdmin) {
+                            IconButton(
+                                onClick = onScanAll,
+                                enabled = !isScanning,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.45f)),
+                            ) {
+                                if (isScanning) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = CinemaColors.AccentCyanBright,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Scan semua library",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 3.dp, bottom = 3.dp),
+                            ) {
+                                Text(
+                                    text = username,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                )
+                                IconButton(
+                                    onClick = onLogout,
+                                    modifier = Modifier.size(28.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                        contentDescription = "Keluar",
+                                        tint = CinemaColors.TextSecondary,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Hero Spotlight Content at Bottom
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    when {
+                        heroItem != null -> {
+                            val isResuming = heroItem.playbackPositionSecs > 10.0 && !heroItem.played
+                            val res = formatResolution(heroItem.width, heroItem.height)
+                            val dur = formatDuration(heroItem.durationSecs)
+
+                            Text(
+                                text = if (isResuming) "LANJUTKAN MENONTON" else "SOROTAN PERPUSTAKAAN",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CinemaColors.AccentCyanBright,
+                            )
+                            Text(
+                                text = displayItemTitle(heroItem),
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = Color.White,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                if (res.isNotEmpty()) TechBadge(res, accent = true)
+                                if (dur.isNotEmpty()) TechBadge(dur)
+                                TechBadge(heroItem.container.uppercase())
+                                if (heroItem.subtitles.isNotEmpty()) TechBadge("${heroItem.subtitles.size} Sub", watched = true)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = { onPlayItem(heroItem, isResuming) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Color.White,
+                                        contentColor = Color(0xFF0A0D12),
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp),
+                                ) {
+                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isResuming) "Lanjutkan" else "Putar",
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onOpenItemDetail(heroItem) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White.copy(alpha = 0.12f),
+                                        contentColor = Color.White,
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(46.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Info Detail", fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+
+                        heroShow != null -> {
+                            Text("SERIAL TV PILIHAN", style = MaterialTheme.typography.labelSmall, color = CinemaColors.AccentCyanBright)
+                            Text(heroShow.name, style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TechBadge("${heroShow.seasonCount} Season", accent = true)
+                                TechBadge("${heroShow.episodeCount} Episode")
+                            }
+                            Button(
+                                onClick = { onOpenSeries(heroShow.id) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0D12)),
+                                modifier = Modifier.height(46.dp),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Lihat Episode", fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        else -> {
+                            Text("Perpustakaan Kosong", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                            Text(
+                                "Tambahkan folder Movie / Serial dari Google Drive di panel WebUI STB lalu tekan tombol refresh di atas.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CinemaColors.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Continue Watching Shelf (Netflix/Emby wide 16:9 cards)
+        if (resumeItems.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ShelfHeader(title = "Lanjutkan Menonton", onSeeAll = null)
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(resumeItems, key = { "resume-${it.id}" }) { item ->
+                            ContinueWatchingCard(
+                                item = item,
+                                posterUrl = posterUrlFor(item.posterUrl),
+                                onPlay = { onPlayItem(item, true) },
+                                onDetail = { onOpenItemDetail(item) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Per-Library Horizontal Poster Shelves (Movies, Serial TV, etc.)
+        items(libraries, key = { it.id }) { lib ->
+            val isShowsLib = lib.kind.equals("shows", ignoreCase = true)
+            val libShows = if (isShowsLib) shows.filter { it.libraryId == lib.id } else emptyList()
+            val libItems = allItems.filter { it.libraryId == lib.id }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShelfHeader(
+                    title = lib.name,
+                    subtitle = "${lib.itemCount} item",
+                    onSeeAll = { onOpenLibrary(lib.id) },
+                )
+
+                if (isShowsLib && libShows.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(libShows.take(20), key = { it.id }) { show ->
+                            SeriesPosterCard(
+                                show = show,
+                                posterUrl = posterUrlFor(show.posterUrl),
+                                onClick = { onOpenSeries(show.id) },
+                                modifier = Modifier.width(126.dp),
+                            )
+                        }
+                    }
+                } else if (libItems.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(libItems.take(20), key = { it.id }) { item ->
+                            PosterCard(
+                                item = item,
+                                posterUrl = posterUrlFor(item.posterUrl),
+                                onClick = { onOpenItemDetail(item) },
+                                modifier = Modifier.width(126.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Belum ada video terindeks di ${lib.name}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CinemaColors.TextMuted,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShelfHeader(
+    title: String,
+    subtitle: String? = null,
+    onSeeAll: (() -> Unit)?,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = CinemaColors.TextPrimary,
             )
-            Spacer(Modifier.height(4.dp))
-            val epTag = if (item.seasonNumber != null && item.episodeNumber != null) {
-                "S${item.seasonNumber.toString().padStart(2, '0')}E${item.episodeNumber.toString().padStart(2, '0')} · "
-            } else ""
-            val res = if (item.width != null && item.height != null) "${item.width}x${item.height}" else item.container.uppercase()
-            val subText = if (item.subtitles.isNotEmpty()) " · ${item.subtitles.size} sub" else ""
-            Text(
-                text = "$epTag${item.kind.uppercase()} · $res$subText",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val dur = item.durationSecs
-            if (dur != null && dur > 0 && item.playbackPositionSecs > 0) {
-                Spacer(Modifier.height(8.dp))
-                LinearProgressIndicator(
-                    progress = { (item.playbackPositionSecs / dur).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth(),
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CinemaColors.TextMuted,
                 )
             }
-            if (!item.hasPoster) {
-                Spacer(Modifier.height(6.dp))
-                TextButton(onClick = onRefreshThumb, contentPadding = PaddingValues(0.dp)) {
-                    Text("Extract Thumbnail", style = MaterialTheme.typography.labelSmall)
+        }
+        if (onSeeAll != null) {
+            TextButton(
+                onClick = onSeeAll,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+            ) {
+                Text("Semua", color = CinemaColors.AccentCyanBright, style = MaterialTheme.typography.labelMedium)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = CinemaColors.AccentCyanBright,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryGridTab(
+    libraries: List<LibraryDto>,
+    selectedLibraryId: String?,
+    allItems: List<MediaItemDto>,
+    shows: List<SeriesDto>,
+    isAdmin: Boolean,
+    isScanning: Boolean,
+    posterUrlFor: (String?) -> String?,
+    onSelectLibrary: (String?) -> Unit,
+    onOpenItemDetail: (MediaItemDto) -> Unit,
+    onOpenSeries: (String) -> Unit,
+    onScanLibrary: (String) -> Unit,
+) {
+    var unwatchedOnly by remember { mutableStateOf(false) }
+    val selectedLib = libraries.firstOrNull { it.id == selectedLibraryId }
+    val isShowsLib = selectedLib?.kind.equals("shows", ignoreCase = true)
+
+    val gridShows = if (isShowsLib && selectedLib != null) {
+        shows.filter { it.libraryId == selectedLib.id }
+    } else emptyList()
+
+    val gridItems = remember(allItems, selectedLibraryId, unwatchedOnly) {
+        allItems
+            .filter { selectedLibraryId == null || it.libraryId == selectedLibraryId }
+            .filter { !unwatchedOnly || !it.played }
+            .sortedBy { it.title.lowercase() }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = selectedLib?.name ?: "Semua Pustaka",
+                style = MaterialTheme.typography.headlineMedium,
+                color = CinemaColors.TextPrimary,
+            )
+            if (isAdmin && selectedLib != null) {
+                FilledTonalButton(
+                    onClick = { onScanLibrary(selectedLib.id) },
+                    enabled = !isScanning,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isScanning) "Scanning..." else "Scan", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+
+        // Library Selector Chips
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                FilterChip(
+                    selected = selectedLibraryId == null,
+                    onClick = { onSelectLibrary(null) },
+                    label = { Text("Semua (${allItems.size})") },
+                )
+            }
+            items(libraries, key = { it.id }) { lib ->
+                FilterChip(
+                    selected = selectedLibraryId == lib.id,
+                    onClick = { onSelectLibrary(lib.id) },
+                    label = { Text("${lib.name} (${lib.itemCount})") },
+                )
+            }
+            if (!isShowsLib) {
+                item {
+                    FilterChip(
+                        selected = unwatchedOnly,
+                        onClick = { unwatchedOnly = !unwatchedOnly },
+                        label = { Text("Belum Ditonton") },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        if (isShowsLib && gridShows.isNotEmpty()) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 112.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(gridShows, key = { it.id }) { show ->
+                    SeriesPosterCard(
+                        show = show,
+                        posterUrl = posterUrlFor(show.posterUrl),
+                        onClick = { onOpenSeries(show.id) },
+                    )
+                }
+            }
+        } else if (gridItems.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("Tidak ada media pada tampilan ini.", color = CinemaColors.TextSecondary)
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 112.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(gridItems, key = { it.id }) { item ->
+                    PosterCard(
+                        item = item,
+                        posterUrl = posterUrlFor(item.posterUrl),
+                        onClick = { onOpenItemDetail(item) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ShowsGridTab(
+    shows: List<SeriesDto>,
+    posterUrlFor: (String?) -> String?,
+    onOpenSeries: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        Text(
+            text = "Serial TV (${shows.size})",
+            style = MaterialTheme.typography.headlineMedium,
+            color = CinemaColors.TextPrimary,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+        )
+        if (shows.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Belum ada Serial TV terindeks.",
+                    color = CinemaColors.TextSecondary,
+                )
+            }
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(minSize = 118.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                items(shows, key = { it.id }) { show ->
+                    SeriesPosterCard(
+                        show = show,
+                        posterUrl = posterUrlFor(show.posterUrl),
+                        onClick = { onOpenSeries(show.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesDetailView(
+    detail: SeriesDetailDto,
+    selectedSeasonNumber: Int,
+    isAdmin: Boolean,
+    posterUrlFor: (String?) -> String?,
+    onBack: () -> Unit,
+    onSelectSeason: (Int) -> Unit,
+    onPlayEpisode: (MediaItemDto, List<MediaItemDto>) -> Unit,
+    onOpenEpisodeDetail: (MediaItemDto) -> Unit,
+    onRefreshArtwork: () -> Unit,
+) {
+    val allEpisodes = remember(detail) { detail.seasons.flatMap { it.episodes } }
+    val nextToPlay = allEpisodes.firstOrNull { !it.played } ?: allEpisodes.firstOrNull()
+    val currentSeasonEps = detail.seasons
+        .firstOrNull { it.seasonNumber == selectedSeasonNumber }
+        ?.episodes
+        .orEmpty()
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp),
+            ) {
+                CinemaPosterImage(
+                    url = posterUrlFor(detail.series.posterUrl),
+                    title = detail.series.name,
+                    badgeLabel = "Serial TV",
+                    modifier = Modifier.fillMaxSize(),
+                    showFallbackTitle = false,
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.58f),
+                                    0.45f to Color.Black.copy(alpha = 0.25f),
+                                    0.85f to CinemaColors.Canvas.copy(alpha = 0.92f),
+                                    1.0f to CinemaColors.Canvas,
+                                )
+                            )
+                        ),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.55f)),
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Kembali", tint = Color.White)
+                    }
+                    if (isAdmin) {
+                        IconButton(
+                            onClick = onRefreshArtwork,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = "Refresh Poster", tint = Color.White)
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(detail.series.name, style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TechBadge("${detail.series.seasonCount} Season", accent = true)
+                        TechBadge("${detail.series.episodeCount} Episode")
+                    }
+                    if (nextToPlay != null) {
+                        Button(
+                            onClick = {
+                                val idx = allEpisodes.indexOfFirst { it.id == nextToPlay.id }
+                                val queue = if (idx >= 0) allEpisodes.drop(idx + 1) else emptyList()
+                                onPlayEpisode(nextToPlay, queue)
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0A0D12)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Putar ${episodeCode(nextToPlay).ifEmpty { "Episode 1" }}",
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!detail.series.overview.isNullOrBlank()) {
+            item {
+                Text(
+                    text = detail.series.overview,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CinemaColors.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+            }
+        }
+
+        // Season Selector Pills
+        item {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(detail.seasons, key = { it.seasonNumber }) { season ->
+                    FilterChip(
+                        selected = season.seasonNumber == selectedSeasonNumber,
+                        onClick = { onSelectSeason(season.seasonNumber) },
+                        label = { Text("${season.name} (${season.episodeCount})") },
+                    )
+                }
+            }
+        }
+
+        // Episode List
+        items(currentSeasonEps, key = { it.id }) { ep ->
+            val idx = allEpisodes.indexOfFirst { it.id == ep.id }
+            val queue = if (idx >= 0) allEpisodes.drop(idx + 1) else emptyList()
+            Box(modifier = Modifier.padding(horizontal = 16.dp)) {
+                EpisodeRowCard(
+                    item = ep,
+                    posterUrl = posterUrlFor(ep.posterUrl ?: detail.series.posterUrl),
+                    onPlay = { onPlayEpisode(ep, queue) },
+                    onDetail = { onOpenEpisodeDetail(ep) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchTab(
+    query: String,
+    items: List<MediaItemDto>,
+    shows: List<SeriesDto>,
+    posterUrlFor: (String?) -> String?,
+    onQueryChange: (String) -> Unit,
+    onOpenItemDetail: (MediaItemDto) -> Unit,
+    onOpenSeries: (String) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp),
+    ) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text("Cari film, serial, atau episode...") },
+            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Bersihkan")
+                    }
+                }
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = CinemaColors.Surface,
+                unfocusedContainerColor = CinemaColors.Surface,
+                focusedBorderColor = CinemaColors.AccentCyan,
+                unfocusedBorderColor = CinemaColors.Border,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        if (query.trim().length < 2) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Ketik minimal 2 huruf untuk mencari di seluruh koleksi Anda.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = CinemaColors.TextSecondary,
+                )
+            }
+        } else if (shows.isEmpty() && items.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Tidak ditemukan hasil untuk \"$query\".",
+                    color = CinemaColors.TextSecondary,
+                )
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+                contentPadding = PaddingValues(bottom = 24.dp),
+            ) {
+                if (shows.isNotEmpty()) {
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Serial TV (${shows.size})", style = MaterialTheme.typography.titleMedium)
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                items(shows, key = { it.id }) { show ->
+                                    SeriesPosterCard(
+                                        show = show,
+                                        posterUrl = posterUrlFor(show.posterUrl),
+                                        onClick = { onOpenSeries(show.id) },
+                                        modifier = Modifier.width(124.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (items.isNotEmpty()) {
+                    item {
+                        Text("Film & Episode (${items.size})", style = MaterialTheme.typography.titleMedium)
+                    }
+                    items(items.chunked(3)) { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowItems.forEach { item ->
+                                PosterCard(
+                                    item = item,
+                                    posterUrl = posterUrlFor(item.posterUrl),
+                                    onClick = { onOpenItemDetail(item) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            repeat(3 - rowItems.size) {
+                                Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
                 }
             }
         }
