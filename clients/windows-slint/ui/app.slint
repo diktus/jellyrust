@@ -1,0 +1,580 @@
+import { LineEdit, ScrollView, ListView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { MediaCard, MediaItemView } from "components/media_card.slint";
+import { PlayerBar } from "components/player_bar.slint";
+import { VideoStage } from "components/video_stage.slint";
+
+export struct LibraryView {
+    id: string,
+    name: string,
+    item-count: int,
+}
+
+export struct SeriesView {
+    id: string,
+    name: string,
+    meta: string,
+    overview: string,
+    has-poster: bool,
+    poster: image,
+}
+
+export struct SeasonTabView {
+    season-number: int,
+    name: string,
+    episode-count: int,
+}
+
+export component AppWindow inherits Window {
+    title: "JellyRust — Windows Native Player (Slint)";
+    preferred-width: 1260px;
+    preferred-height: 820px;
+    background: Theme.bg-canvas;
+
+    // Auth state
+    in-out property <bool> logged-in: false;
+    in-out property <string> server-url: "http://127.0.0.1:8096";
+    in-out property <string> username: "";
+    in-out property <string> password: "";
+    in-out property <string> status-message: "";
+    in-out property <string> current-user: "";
+
+    // Navigation mode: "catalog" | "shows" | "series-detail"
+    in-out property <string> view-mode: "catalog";
+    in-out property <[LibraryView]> libraries: [];
+    in-out property <[MediaItemView]> items: [];
+    in-out property <[SeriesView]> shows: [];
+    in-out property <string> active-series-id: "";
+    in-out property <string> active-series-name: "";
+    in-out property <string> active-series-overview: "";
+    in-out property <[SeasonTabView]> seasons: [];
+    in-out property <int> active-season-number: 1;
+    in-out property <string> active-library-id: "";
+    in-out property <string> active-library-title: "Semua Media";
+    in-out property <string> search-query: "";
+
+    // Native Video Frame & Playback state
+    in-out property <bool> player-active: false;
+    in-out property <bool> stage-open: false;
+    in-out property <image> video-frame;
+    in-out property <string> decoder-badge: "Native RGB24";
+    in-out property <string> active-subtitle-text: "";
+    in-out property <bool> player-is-playing: false;
+    in-out property <string> player-title: "";
+    in-out property <string> player-mode-label: "Direct Play";
+    in-out property <string> player-subtitle-label: "Off";
+    in-out property <string> player-time-label: "00:00 / 00:00";
+    in-out property <float> player-progress: 0.0;
+
+    // Callbacks handled by Rust backend
+    callback request-login(string, string, string);
+    callback request-register(string, string, string);
+    callback request-logout();
+    callback select-library(string, string);
+    callback select-shows-view();
+    callback open-series(string);
+    callback select-season(int);
+    callback refresh-series-poster(string);
+    callback refresh-item-thumb(string);
+    callback request-scan-active();
+    callback search-changed(string);
+    callback play-item(string);
+    callback toggle-play();
+    callback toggle-stream-mode();
+    callback cycle-subtitle();
+    callback seek-changed(float);
+    callback stop-playback();
+
+    if !logged-in : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg-canvas;
+
+        Rectangle {
+            width: 420px;
+            height: 390px;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-surface;
+            border-color: Theme.border-subtle;
+            border-width: 1px;
+
+            VerticalLayout {
+                padding: 28px;
+                spacing: 14px;
+
+                Text {
+                    text: "JellyRust Windows";
+                    color: Theme.text-primary;
+                    font-size: 22px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Native Rust + Slint · RGB24 Video Frames · Seasons";
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                }
+
+                LineEdit {
+                    placeholder-text: "URL Server (http://127.0.0.1:8096)";
+                    text <=> root.server-url;
+                }
+                LineEdit {
+                    placeholder-text: "Username";
+                    text <=> root.username;
+                }
+                LineEdit {
+                    placeholder-text: "Password";
+                    input-type: InputType.password;
+                    text <=> root.password;
+                }
+
+                if status-message != "" : Text {
+                    text: status-message;
+                    color: Theme.danger;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+
+                    Rectangle {
+                        height: 38px;
+                        horizontal-stretch: 1;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.accent;
+                        Text {
+                            text: "Masuk";
+                            color: Theme.accent-ink;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.request-login(root.server-url, root.username, root.password);
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 38px;
+                        width: 120px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        Text {
+                            text: "Daftar";
+                            color: Theme.text-primary;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => {
+                                root.request-register(root.server-url, root.username, root.password);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if logged-in : VerticalLayout {
+        if stage-open : VideoStage {
+            vertical-stretch: 1;
+            visible-stage: root.stage-open;
+            frame: root.video-frame;
+            title: root.player-title;
+            decoder-badge: root.decoder-badge;
+            subtitle-text: root.active-subtitle-text;
+            is-playing: root.player-is-playing;
+            toggle-play => { root.toggle-play(); }
+            close-stage => { root.stage-open = false; }
+        }
+
+        if !stage-open : HorizontalLayout {
+            vertical-stretch: 1;
+
+            // Sidebar
+            Rectangle {
+                width: 248px;
+                background: Theme.bg-surface;
+                border-color: Theme.border-subtle;
+                border-width: 1px;
+
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "JellyRust";
+                        color: Theme.accent;
+                        font-size: 20px;
+                        font-weight: 800;
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        background: (view-mode == "catalog" && active-library-id == "") ? Theme.bg-elevated : transparent;
+                        Text {
+                            x: 10px;
+                            text: "Semua Media & Resume";
+                            color: (view-mode == "catalog" && active-library-id == "") ? Theme.accent : Theme.text-primary;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => { root.select-library("", "Semua Media"); }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        background: (view-mode == "shows" || view-mode == "series-detail") ? Theme.bg-elevated : transparent;
+                        Text {
+                            x: 10px;
+                            text: "TV Shows & Seasons";
+                            color: (view-mode == "shows" || view-mode == "series-detail") ? Theme.accent : Theme.text-primary;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => { root.select-shows-view(); }
+                        }
+                    }
+
+                    Text {
+                        text: "LIBRARIES";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        font-weight: 700;
+                    }
+
+                    ListView {
+                        vertical-stretch: 1;
+                        for lib in root.libraries : Rectangle {
+                            height: 34px;
+                            border-radius: Theme.radius-sm;
+                            background: (view-mode == "catalog" && active-library-id == lib.id) ? Theme.bg-elevated : transparent;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                Text {
+                                    text: lib.name;
+                                    color: (view-mode == "catalog" && active-library-id == lib.id) ? Theme.accent : Theme.text-primary;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: lib.item-count;
+                                    color: Theme.text-muted;
+                                    font-size: 12px;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            TouchArea {
+                                clicked => { root.select-library(lib.id, lib.name); }
+                            }
+                        }
+                    }
+
+                    if player-active : Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.accent;
+                        Text {
+                            text: "Buka Video Canvas";
+                            color: Theme.accent-ink;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.stage-open = true; } }
+                    }
+
+                    HorizontalLayout {
+                        Text {
+                            text: current-user;
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+                        Rectangle {
+                            width: 60px;
+                            height: 28px;
+                            border-radius: 6px;
+                            background: Theme.bg-elevated;
+                            Text {
+                                text: "Keluar";
+                                color: Theme.accent;
+                                font-size: 12px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.request-logout(); } }
+                        }
+                    }
+                }
+            }
+
+            // Main Content Pane
+            VerticalLayout {
+                horizontal-stretch: 1;
+                padding: 20px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    Text {
+                        text: view-mode == "shows" ? "TV Shows" :
+                              view-mode == "series-detail" ? active-series-name :
+                              active-library-title;
+                        color: Theme.text-primary;
+                        font-size: 22px;
+                        font-weight: 700;
+                        horizontal-stretch: 1;
+                        vertical-alignment: center;
+                    }
+
+                    if view-mode == "series-detail" : Rectangle {
+                        width: 112px;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        Text {
+                            text: "← Semua Shows";
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.select-shows-view(); } }
+                    }
+
+                    if view-mode == "catalog" : LineEdit {
+                        width: 250px;
+                        placeholder-text: "Cari media...";
+                        text <=> root.search-query;
+                        edited(q) => { root.search-changed(q); }
+                    }
+
+                    if view-mode == "catalog" && active-library-id != "" : Rectangle {
+                        width: 112px;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        Text {
+                            text: "Scan Folder";
+                            color: Theme.text-primary;
+                            font-size: 12px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.request-scan-active(); } }
+                    }
+                }
+
+                if status-message != "" : Text {
+                    text: status-message;
+                    color: Theme.accent;
+                    font-size: 12px;
+                }
+
+                // TV Series List View
+                if view-mode == "shows" : ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 12px;
+                        for show in root.shows : Rectangle {
+                            height: 126px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.bg-surface;
+                            border-color: Theme.border-subtle;
+                            border-width: 1px;
+
+                            HorizontalLayout {
+                                padding: 12px;
+                                spacing: 14px;
+
+                                Rectangle {
+                                    width: 72px;
+                                    height: 102px;
+                                    border-radius: 8px;
+                                    background: #1c222b;
+                                    clip: true;
+
+                                    if show.has-poster : Image {
+                                        width: 100%;
+                                        height: 100%;
+                                        source: show.poster;
+                                        image-fit: cover;
+                                    }
+                                    if !show.has-poster : Text {
+                                        text: "TV";
+                                        color: Theme.accent;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 4px;
+                                    alignment: center;
+
+                                    Text {
+                                        text: show.name;
+                                        color: Theme.text-primary;
+                                        font-size: 16px;
+                                        font-weight: 700;
+                                    }
+                                    Text {
+                                        text: show.meta;
+                                        color: Theme.accent;
+                                        font-size: 12px;
+                                    }
+                                    if show.overview != "" : Text {
+                                        text: show.overview;
+                                        color: Theme.text-muted;
+                                        font-size: 12px;
+                                        overflow: elide;
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Rectangle {
+                                            width: 120px;
+                                            height: 30px;
+                                            border-radius: 6px;
+                                            background: Theme.accent;
+                                            Text {
+                                                text: "Buka Seasons";
+                                                color: Theme.accent-ink;
+                                                font-size: 12px;
+                                                font-weight: 700;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea { clicked => { root.open-series(show.id); } }
+                                        }
+                                        Rectangle {
+                                            width: 132px;
+                                            height: 30px;
+                                            border-radius: 6px;
+                                            background: Theme.bg-elevated;
+                                            border-color: Theme.border-subtle;
+                                            border-width: 1px;
+                                            Text {
+                                                text: "Fetch Poster";
+                                                color: Theme.text-primary;
+                                                font-size: 12px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea { clicked => { root.refresh-series-poster(show.id); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // TV Series Detail with Season Picker Tabs + Ordered Episodes
+                if view-mode == "series-detail" : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 12px;
+
+                    if active-series-overview != "" : Text {
+                        text: active-series-overview;
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        for season in root.seasons : Rectangle {
+                            height: 34px;
+                            width: 130px;
+                            border-radius: Theme.radius-sm;
+                            background: active-season-number == season.season-number ? Theme.accent : Theme.bg-elevated;
+                            border-color: Theme.border-subtle;
+                            border-width: 1px;
+
+                            Text {
+                                text: season.name + " (" + season.episode-count + ")";
+                                color: active-season-number == season.season-number ? Theme.accent-ink : Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+
+                            TouchArea {
+                                clicked => { root.select-season(season.season-number); }
+                            }
+                        }
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 10px;
+                            for ep in root.items : MediaCard {
+                                height: 126px;
+                                item: ep;
+                                play-clicked(id) => { root.play-item(id); }
+                                refresh-thumb-clicked(id) => { root.refresh-item-thumb(id); }
+                            }
+                        }
+                    }
+                }
+
+                // Default Media Catalog View
+                if view-mode == "catalog" : ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 10px;
+                        for item in root.items : MediaCard {
+                            height: 126px;
+                            item: item;
+                            play-clicked(id) => { root.play-item(id); }
+                            refresh-thumb-clicked(id) => { root.refresh-item-thumb(id); }
+                        }
+                    }
+                }
+            }
+        }
+
+        PlayerBar {
+            active: root.player-active;
+            title: root.player-title;
+            stream-mode: root.player-mode-label;
+            subtitle-label: root.player-subtitle-label;
+            time-label: root.player-time-label;
+            is-playing: root.player-is-playing;
+            progress <=> root.player-progress;
+            toggle-play => { root.toggle-play(); }
+            toggle-stream-mode => { root.toggle-stream-mode(); }
+            cycle-subtitle => { root.cycle-subtitle(); }
+            seek-changed(p) => { root.seek-changed(p); }
+            stop-playback => { root.stop-playback(); }
+        }
+    }
+}

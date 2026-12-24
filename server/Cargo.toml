@@ -1,0 +1,46 @@
+[package]
+name = "jellyrust-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Native Rust rewrite of Jellyfin Media Server optimized for low-RAM Armbian STB (Direct Play)"
+
+[features]
+# Transcoding is disabled by default so the server runs cleanly on 1GB RAM Armbian STBs.
+# Pass `--features transcoding` only on higher-powered hosts where FFmpeg HLS transcoding is desired.
+default = []
+transcoding = []
+
+[dependencies]
+jellyrust-core = { path = "../crates/jellyrust-core" }
+axum = { version = "0.7", features = ["macros"] }
+tower = "0.5"
+tower-http = { version = "0.6", features = ["cors", "trace"] }
+tokio = { version = "1.42", features = [
+    "rt-multi-thread",
+    "net",
+    "fs",
+    "io-util",
+    "sync",
+    "time",
+    "process",
+    "signal",
+] }
+tokio-util = { version = "0.7", features = ["io"] }
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "chrono"] }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+argon2 = "0.5"
+rand_core = { version = "0.6", features = ["getrandom"] }
+jsonwebtoken = "9.3"
+walkdir = "2.5"
+reqwest.workspace = true
+
+[dev-dependencies]
+tempfile = "3.14"
+http-body-util = "0.1"

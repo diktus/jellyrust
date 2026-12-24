@@ -1,0 +1,30 @@
+[Unit]
+Description=JellyRust Native Media Server (Armbian 1GB RAM — Direct Play Only)
+After=network-online.target local-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=jellyrust
+Group=jellyrust
+EnvironmentFile=/etc/jellyrust/jellyrust.env
+WorkingDirectory=/var/lib/jellyrust
+ExecStart=/usr/local/bin/jellyrust-server
+Restart=on-failure
+RestartSec=5
+Nice=5
+
+# Strict memory & process guards so the 1GB RAM STB stays responsive
+MemoryHigh=128M
+MemoryMax=256M
+TasksMax=32
+LimitNOFILE=4096
+
+# Hardening (adjust ReadOnlyPaths if your USB HDD mounts under /mnt or /media)
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/jellyrust /var/cache/jellyrust
+
+[Install]
+WantedBy=multi-user.target

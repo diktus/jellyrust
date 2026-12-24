@@ -1,0 +1,12 @@
+[package]
+name = "jellyrust-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared domain models, Jellyfin-compatible DTOs, and streaming URL builders for JellyRust"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+thiserror.workspace = true

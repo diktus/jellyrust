@@ -1,0 +1,22 @@
+use std::sync::Arc;
+
+use sqlx::SqlitePool;
+use tokio::sync::Semaphore;
+
+use crate::{config::ServerConfig, media::artwork::PublicArtworkFetcher};
+
+#[cfg(feature = "transcoding")]
+use crate::media::transcode::TranscodeManager;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: SqlitePool,
+    pub config: Arc<ServerConfig>,
+    pub server_id: String,
+    #[cfg(feature = "transcoding")]
+    pub transcode: Arc<TranscodeManager>,
+    pub artwork: Arc<PublicArtworkFetcher>,
+    pub stream_semaphore: Arc<Semaphore>,
+    pub ffmpeg_available: bool,
+    pub ffprobe_available: bool,
+}

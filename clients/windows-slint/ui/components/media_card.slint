@@ -1,0 +1,135 @@
+import { Theme } from "../theme.slint";
+
+export struct MediaItemView {
+    id: string,
+    title: string,
+    meta: string,
+    kind: string,
+    progress-ratio: float,
+    has-resume: bool,
+    has-poster: bool,
+    poster: image,
+}
+
+export component MediaCard inherits Rectangle {
+    in property <MediaItemView> item;
+    callback play-clicked(string);
+    callback refresh-thumb-clicked(string);
+
+    background: Theme.bg-surface;
+    border-color: Theme.border-subtle;
+    border-width: 1px;
+    border-radius: Theme.radius-md;
+    clip: true;
+
+    HorizontalLayout {
+        padding: 12px;
+        spacing: 14px;
+
+        // Poster / Thumbnail slot
+        Rectangle {
+            width: 168px;
+            height: 96px;
+            border-radius: Theme.radius-sm;
+            background: @linear-gradient(135deg, #212834 0%, #12151b 100%);
+            clip: true;
+
+            if item.has-poster : Image {
+                width: 100%;
+                height: 100%;
+                source: item.poster;
+                image-fit: cover;
+            }
+
+            if !item.has-poster : Text {
+                text: item.kind;
+                color: Theme.accent;
+                font-size: 11px;
+                font-weight: 700;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            alignment: center;
+
+            Text {
+                text: item.title;
+                color: Theme.text-primary;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+
+            Text {
+                text: item.meta;
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+
+            if item.progress-ratio > 0.0 : Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.bg-elevated;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 100%;
+                    width: parent.width * clamp(item.progress-ratio, 0.0, 1.0);
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+
+                Rectangle {
+                    width: 112px;
+                    height: 32px;
+                    border-radius: Theme.radius-sm;
+                    background: play-ta.has-hover ? #f0ab52 : Theme.accent;
+
+                    Text {
+                        text: item.has-resume ? "Lanjutkan" : "Putar";
+                        color: Theme.accent-ink;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    play-ta := TouchArea {
+                        clicked => { root.play-clicked(item.id); }
+                    }
+                }
+
+                Rectangle {
+                    width: 128px;
+                    height: 32px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.bg-elevated;
+                    border-color: Theme.border-subtle;
+                    border-width: 1px;
+
+                    Text {
+                        text: "Extract Thumb";
+                        color: Theme.text-primary;
+                        font-size: 12px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    TouchArea {
+                        clicked => { root.refresh-thumb-clicked(item.id); }
+                    }
+                }
+            }
+        }
+    }
+}

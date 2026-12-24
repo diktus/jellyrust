@@ -1,0 +1,164 @@
+import Foundation
+
+enum JellyRustAPIError: LocalizedError {
+    case invalidURL
+    case httpError(Int, String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL: return "URL server tidak valid."
+        case let .httpError(code, body): return "HTTP \(code): \(body)"
+        }
+    }
+}
+
+/// Native async/await URLSession client for JellyRust Server on macOS.
+actor JellyRustClient {
+    private(set) var baseURL: String
+    private(set) var token: String?
+    private let session: URLSession
+
+    init(baseURL: String, token: String? = nil) {
+        self.baseURL = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.token = token
+        self.session = URLSession(configuration: .default)
+    }
+
+    func setToken(_ token: String?) {
+        self.token = token
+    }
+
+    private func makeRequest(path: String, method: String = "GET", body: Data? = nil) throws -> URLRequest {
+        guard let url = URL(string: "\(baseURL)\(path)") else {
+            throw JellyRustAPIError.invalidURL
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        if let body {
+            req.httpBody = body
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if let token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+        }
+        return req
+    }
+
+    private func send<T: Decodable>(_ req: URLRequest) async throws -> T {
+        let (data, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            let text = String(data: data, encoding: .utf8) ?? ""
+            throw JellyRustAPIError.httpError(http.statusCode, text)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    func authenticate(username: String, password: String, register: Bool) async throws -> AuthResponse {
+        let payload = try JSONEncoder().encode(AuthenticateRequest(username: username, password: password))
+        let path = register ? "/Users/Register" : "/Users/AuthenticateByName"
+        let req = try makeRequest(path: path, method: "POST", body: payload)
+        let auth: AuthResponse = try await send(req)
+        self.token = auth.accessToken
+        return auth
+    }
+
+    func listLibraries() async throws -> [LibraryDto] {
+        let req = try makeRequest(path: "/Libraries")
+        return try await send(req)
+    }
+
+    func scanLibrary(id: String) async throws {
+        let req = try makeRequest(path: "/Libraries/\(id)/Scan", method: "POST")
+        let (_, response) = try await session.data(for: req)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw JellyRustAPIError.httpError(http.statusCode, "Scan failed")
+        }
+    }
+
+    func listItems(libraryId: String? = nil, search: String? = nil) async throws -> [MediaItemDto] {
+        var comps = URLComponents(string: "\(baseURL)/Items")
+        var query: [URLQueryItem] = []
+        if let libraryId { query.append(.init(name: "library_id", value: libraryId)) }
+        if let search, !search.trimmingCharacters(in: .whitespaces).isEmpty {
+            query.append(.init(name: "search", value: search))
+        }
+        if !query.isEmpty { comps?.queryItems = query }
+        guard let url = comps?.url else { throw JellyRustAPIError.invalidURL }
+        var req = URLRequest(url: url)
+        if let token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+        }
+        let resp: ItemsResponse = try await send(req)
+        return resp.items
+    }
+
+    func getResumeItems() async throws -> [MediaItemDto] {
+        let req = try makeRequest(path: "/Items/Resume")
+        let resp: ItemsResponse = try await send(req)
+        return resp.items
+    }
+
+    func listShows(libraryId: String? = nil) async throws -> [SeriesDto] {
+        let path = libraryId.map { "/Shows?library_id=\($0)" } ?? "/Shows"
+        let req = try makeRequest(path: path)
+        let resp: SeriesListResponse = try await send(req)
+        return resp.series
+    }
+
+    func getShowDetail(seriesId: String) async throws -> SeriesDetailDto {
+        let req = try makeRequest(path: "/Shows/\(seriesId)")
+        return try await send(req)
+    }
+
+    func refreshItemArtwork(itemId: String) async throws -> ArtworkRefreshResult {
+        let req = try makeRequest(path: "/Items/\(itemId)/Images/Refresh", method: "POST")
+        return try await send(req)
+    }
+
+    func refreshShowArtwork(seriesId: String) async throws -> ArtworkRefreshResult {
+        let req = try makeRequest(path: "/Shows/\(seriesId)/Images/Refresh", method: "POST")
+        return try await send(req)
+    }
+
+    func reportProgress(itemId: String, positionSecs: Double, isPaused: Bool) async {
+        let body = try? JSONEncoder().encode(
+            PlaybackProgressRequest(itemId: itemId, positionSecs: positionSecs, isPaused: isPaused, played: nil)
+        )
+        guard let req = try? makeRequest(path: "/Sessions/Playing/Progress", method: "POST", body: body) else {
+            return
+        }
+        _ = try? await session.data(for: req)
+    }
+
+    func streamURL(itemId: String, mode: StreamMode) -> URL? {
+        let tok = token ?? ""
+        switch mode {
+        case .direct:
+            return URL(string: "\(baseURL)/Videos/\(itemId)/stream?api_key=\(tok)")
+        case .hls:
+            return URL(string: "\(baseURL)/Videos/\(itemId)/master.m3u8?api_key=\(tok)")
+        }
+    }
+
+    func subtitleURL(itemId: String, subtitleId: String) -> URL? {
+        let tok = token ?? ""
+        return URL(string: "\(baseURL)/Videos/\(itemId)/Subtitles/\(subtitleId)/Stream.vtt?api_key=\(tok)")
+    }
+
+    func posterURL(relativePath: String?) -> URL? {
+        guard let relativePath, !relativePath.isEmpty else { return nil }
+        let tok = token ?? ""
+        let sep = relativePath.contains("?") ? "&" : "?"
+        return URL(string: "\(baseURL)\(relativePath)\(sep)api_key=\(tok)")
+    }
+
+    func authHeaders() -> [String: String] {
+        guard let token else { return [:] }
+        return [
+            "Authorization": "Bearer \(token)",
+            "X-Emby-Token": token,
+        ]
+    }
+}

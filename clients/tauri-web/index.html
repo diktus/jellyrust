@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="description" content="JellyRust Pure Tauri v2 Native IPC Media Player" />
+    <title>JellyRust — Native Rust Media Player</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app" class="app-shell">
+      <!-- Auth / Server Connect View -->
+      <section id="auth-view" class="auth-screen" aria-labelledby="auth-heading">
+        <div class="auth-panel">
+          <header class="auth-header">
+            <span class="brand-mark" aria-hidden="true">JR</span>
+            <div>
+              <h1 id="auth-heading">JellyRust</h1>
+              <p class="muted">Pure Tauri v2 Media Player · Rust IPC</p>
+            </div>
+          </header>
+
+          <form id="auth-form" class="stack" novalidate>
+            <div class="field">
+              <label for="server-url">URL Server JellyRust</label>
+              <input
+                id="server-url"
+                name="serverUrl"
+                type="url"
+                value="http://127.0.0.1:8096"
+                placeholder="http://127.0.0.1:8096"
+                required
+              />
+            </div>
+
+            <div class="field">
+              <label for="username">Username</label>
+              <input id="username" name="username" type="text" autocomplete="username" required />
+            </div>
+
+            <div class="field">
+              <label for="password">Password</label>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                required
+              />
+            </div>
+
+            <p id="auth-error" class="error-banner" role="alert" hidden></p>
+
+            <div class="auth-actions">
+              <button type="submit" id="btn-login" class="btn btn-primary" data-mode="login">
+                Masuk
+              </button>
+              <button type="button" id="btn-register" class="btn btn-secondary">
+                Daftar Akun Baru
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- Main Media Shell -->
+      <div id="main-view" class="workspace" hidden>
+        <aside class="sidebar" aria-label="Navigasi Library">
+          <div class="sidebar-brand">
+            <span class="brand-mark" aria-hidden="true">JR</span>
+            <div>
+              <strong>JellyRust</strong>
+              <small id="server-badge" class="muted">Connected</small>
+            </div>
+          </div>
+
+          <nav class="nav-list">
+            <button type="button" class="nav-item active" data-nav="home">
+              Lanjutkan Menonton &amp; Semua Media
+            </button>
+            <button type="button" class="nav-item" data-nav="shows">
+              TV Shows &amp; Seasons
+            </button>
+            <div class="nav-section-header">
+              <span>Libraries</span>
+              <button type="button" id="btn-open-add-lib" class="icon-btn" title="Tambah Library">
+                +
+              </button>
+            </div>
+            <div id="library-nav-list" class="nav-sublist"></div>
+          </nav>
+
+          <footer class="sidebar-footer">
+            <div class="user-pill">
+              <span id="user-name">User</span>
+              <button type="button" id="btn-logout" class="btn-link">Keluar</button>
+            </div>
+          </footer>
+        </aside>
+
+        <main class="content">
+          <header class="topbar">
+            <div>
+              <h1 id="view-title">Media Anda</h1>
+              <p id="view-subtitle" class="muted">Direct Play Range · FFmpeg HLS · Public Thumbnails · Seasons</p>
+            </div>
+            <div class="topbar-actions">
+              <input
+                id="search-input"
+                type="search"
+                class="search-input"
+                placeholder="Cari film, serial, atau musik..."
+                aria-label="Cari media"
+              />
+              <button type="button" id="btn-scan-active" class="btn btn-secondary" hidden>
+                Scan Folder
+              </button>
+            </div>
+          </header>
+
+          <p id="status-banner" class="status-banner" role="status" hidden></p>
+
+          <section id="season-bar" class="season-bar" hidden>
+            <div class="season-header">
+              <button type="button" id="btn-back-shows" class="btn btn-secondary">← Semua TV Shows</button>
+              <p id="series-overview" class="muted"></p>
+            </div>
+            <div id="season-tabs" class="season-tabs"></div>
+          </section>
+
+          <section id="resume-section" class="media-section" hidden>
+            <h2>Lanjutkan Menonton</h2>
+            <div id="resume-grid" class="media-grid"></div>
+          </section>
+
+          <section class="media-section">
+            <h2 id="catalog-heading">Katalog Media</h2>
+            <div id="items-grid" class="media-grid"></div>
+            <p id="empty-state" class="empty-state" hidden>
+              Belum ada media di library ini. Tambahkan folder media lalu klik Scan Folder.
+            </p>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <!-- Add Library Native Modal Dialog -->
+    <dialog id="add-library-dialog" closedby="any" aria-labelledby="add-lib-title">
+      <div class="dialog-body">
+        <h1 id="add-lib-title">Tambah Folder Library</h1>
+        <form id="add-library-form" class="stack">
+          <div class="field">
+            <label for="lib-name">Nama Library</label>
+            <input id="lib-name" type="text" placeholder="Movies" required autofocus />
+          </div>
+          <div class="field">
+            <label for="lib-path">Path Direktori di Server</label>
+            <input id="lib-path" type="text" placeholder="/media/movies" required />
+          </div>
+          <div class="field">
+            <label for="lib-kind">Jenis Konten</label>
+            <select id="lib-kind">
+              <option value="movies">Movies</option>
+              <option value="shows">TV Shows</option>
+              <option value="music">Music</option>
+              <option value="mixed">Mixed</option>
+            </select>
+          </div>
+          <div class="dialog-actions">
+            <button type="button" id="btn-cancel-lib" class="btn btn-secondary">Batal</button>
+            <button type="submit" class="btn btn-primary">Simpan &amp; Scan</button>
+          </div>
+        </form>
+      </div>
+    </dialog>
+
+    <!-- Cinema Video/Audio Player Native Modal Dialog -->
+    <dialog id="player-dialog" class="player-dialog" aria-labelledby="player-title">
+      <div class="player-shell">
+        <header class="player-header">
+          <div>
+            <h1 id="player-title">Now Playing</h1>
+            <p id="player-meta" class="muted"></p>
+          </div>
+          <div class="player-controls-bar">
+            <label class="inline-control">
+              <span>Mode:</span>
+              <select id="stream-mode-select" aria-label="Mode Streaming">
+                <option value="direct">Direct Play (Range)</option>
+                <option value="hls">HLS Transcode (FFmpeg)</option>
+              </select>
+            </label>
+            <label class="inline-control">
+              <span>Subtitle:</span>
+              <select id="subtitle-select" aria-label="Pilih Subtitle">
+                <option value="">Off</option>
+              </select>
+            </label>
+            <button type="button" id="btn-close-player" class="btn btn-secondary">Tutup</button>
+          </div>
+        </header>
+
+        <div class="video-stage">
+          <video id="video-player" controls crossorigin="anonymous" playsinline></video>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

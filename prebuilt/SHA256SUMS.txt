@@ -1,0 +1,3 @@
+e997532f12d5f21db0037d689d8e51f0d99e8ddc0d0e00a044ff091b2342ba02  jellyrust-server-linux-aarch64
+85e9b5e50ec101f072784beebe6b532b8e4cdbeb7431081b80680fcfed7f3cba  jellyrust-server-linux-armv7
+d409f80c1682be1ef293119a526b7f70363c6f4b2c6697b308489b1ee7424cb7  jellyrust-server-linux-x86_64

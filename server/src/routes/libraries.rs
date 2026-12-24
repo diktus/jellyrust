@@ -1,0 +1,132 @@
+use std::path::PathBuf;
+
+use axum::{
+    extract::{Path, State},
+    Json,
+};
+use chrono::{DateTime, Utc};
+use jellyrust_core::{CreateLibraryRequest, LibraryDto, LibraryKind, ScanReport};
+
+use crate::{
+    auth::AuthUser,
+    error::{AppError, AppResult},
+    scanner,
+    state::AppState,
+};
+
+pub async fn list_libraries(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+) -> AppResult<Json<Vec<LibraryDto>>> {
+    let rows = sqlx::query_as::<_, (String, String, String, String, String, i64)>(
+        r#"
+        SELECT l.id, l.name, l.path, l.kind, l.created_at, COUNT(m.id) AS item_count
+        FROM libraries l
+        LEFT JOIN media_items m ON m.library_id = l.id
+        GROUP BY l.id
+        ORDER BY l.name ASC
+        "#,
+    )
+    .fetch_all(&state.pool)
+    .await?;
+
+    let libs = rows
+        .into_iter()
+        .map(|(id, name, path, kind, created_at_str, item_count)| {
+            let created_at = DateTime::parse_from_rfc3339(&created_at_str)
+                .map(|d| d.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            LibraryDto {
+                id,
+                name,
+                path,
+                kind: LibraryKind::from_str_lossy(&kind),
+                item_count,
+                created_at,
+            }
+        })
+        .collect();
+
+    Ok(Json(libs))
+}
+
+pub async fn create_library(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<CreateLibraryRequest>,
+) -> AppResult<Json<LibraryDto>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "Only server administrators can add libraries".into(),
+        ));
+    }
+
+    let path_buf = PathBuf::from(req.path.trim());
+    if !path_buf.exists() || !path_buf.is_dir() {
+        return Err(AppError::BadRequest(format!(
+            "Library path does not exist or is not a directory: {}",
+            path_buf.display()
+        )));
+    }
+
+    let canonical = path_buf
+        .canonicalize()
+        .unwrap_or(path_buf)
+        .to_string_lossy()
+        .to_string();
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = Utc::now();
+
+    sqlx::query(
+        "INSERT INTO libraries (id, name, path, kind, created_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(req.name.trim())
+    .bind(&canonical)
+    .bind(req.kind.as_str())
+    .bind(now.to_rfc3339())
+    .execute(&state.pool)
+    .await
+    .map_err(|e| AppError::Conflict(format!("Could not create library (duplicate path?): {e}")))?;
+
+    Ok(Json(LibraryDto {
+        id,
+        name: req.name.trim().to_string(),
+        path: canonical,
+        kind: req.kind,
+        item_count: 0,
+        created_at: now,
+    }))
+}
+
+pub async fn scan_library_route(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<ScanReport>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "Only server administrators can trigger library scans".into(),
+        ));
+    }
+
+    let row = sqlx::query_as::<_, (String,)>("SELECT path FROM libraries WHERE id = ?")
+        .bind(&id)
+        .fetch_optional(&state.pool)
+        .await?;
+
+    let Some((path,)) = row else {
+        return Err(AppError::NotFound("Library not found".into()));
+    };
+
+    let report = scanner::scan_library(
+        &state.pool,
+        &state.config.ffprobe_bin,
+        &state.artwork,
+        &id,
+        &PathBuf::from(path),
+    )
+    .await?;
+
+    Ok(Json(report))
+}

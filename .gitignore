@@ -1,0 +1,23 @@
+# Rust build artifacts
+/target/
+/clients/*/target/
+/clients/tauri-web/src-tauri/target/
+
+# Node / Vite build artifacts
+node_modules/
+/clients/tauri-web/dist/
+
+# Android Gradle local outputs
+/clients/android-kotlin/.gradle/
+/clients/android-kotlin/build/
+/clients/android-kotlin/app/build/
+/clients/android-kotlin/local.properties
+
+# SwiftPM build outputs
+/clients/macos-swift/.build/
+
+# Runtime databases & temp files
+*.db
+*.db-shm
+*.db-wal
+.DS_Store

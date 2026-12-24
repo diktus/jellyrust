@@ -1,0 +1,13 @@
+[package]
+name = "jellyrust-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Typed async Rust HTTP SDK for connecting desktop/Tauri/Slint players to JellyRust Server"
+
+[dependencies]
+jellyrust-core = { path = "../jellyrust-core" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

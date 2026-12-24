@@ -1,0 +1,81 @@
+pub mod auth;
+pub mod images;
+pub mod items;
+pub mod libraries;
+pub mod playback;
+pub mod shows;
+pub mod streaming;
+pub mod system;
+
+use axum::{
+    routing::{get, post},
+    Router,
+};
+use tower_http::{cors::CorsLayer, trace::TraceLayer};
+
+use crate::state::AppState;
+
+pub fn build_router(state: AppState) -> Router {
+    Router::new()
+        // System & Health
+        .route("/health", get(system::health))
+        .route("/System/Info/Public", get(system::public_info))
+        // Authentication & API keys
+        .route("/Users/Register", post(auth::register))
+        .route("/Users/AuthenticateByName", post(auth::authenticate_by_name))
+        .route("/Users/Me", get(auth::me))
+        .route("/Users/ApiKeys", post(auth::create_api_key))
+        // Libraries & Media Scanning
+        .route(
+            "/Libraries",
+            get(libraries::list_libraries).post(libraries::create_library),
+        )
+        .route("/Libraries/:id/Scan", post(libraries::scan_library_route))
+        // Media Items & Resume
+        .route("/Items", get(items::list_items))
+        .route("/Items/Resume", get(items::list_resume_items))
+        .route("/Items/:id", get(items::get_item))
+        // TV Shows, Seasons & Episodes
+        .route("/Shows", get(shows::list_shows))
+        .route("/Shows/:id", get(shows::get_show_detail))
+        .route("/Shows/:id/Seasons", get(shows::get_show_seasons))
+        .route(
+            "/Shows/:id/Seasons/:season_number/Episodes",
+            get(shows::get_season_episodes),
+        )
+        // Primary Artwork & Public Source Thumbnail Extraction
+        .route(
+            "/Items/:id/Images/Primary",
+            get(images::get_item_primary_image),
+        )
+        .route(
+            "/Items/:id/Images/Refresh",
+            post(images::refresh_item_artwork),
+        )
+        .route(
+            "/Shows/:id/Images/Primary",
+            get(images::get_series_primary_image),
+        )
+        .route(
+            "/Shows/:id/Images/Refresh",
+            post(images::refresh_series_artwork),
+        )
+        // Streaming, HLS Transcoding & Subtitles
+        .route("/Videos/:id/stream", get(streaming::direct_stream))
+        .route("/Videos/:id/master.m3u8", get(streaming::hls_master))
+        .route("/Videos/:id/hls/:segment", get(streaming::hls_segment))
+        .route(
+            "/Videos/:id/Subtitles/:sub_id/Stream.vtt",
+            get(streaming::subtitle_vtt),
+        )
+        // Playback Progress Sync
+        .route(
+            "/Sessions/Playing/Progress",
+            post(playback::report_progress),
+        )
+        .route("/Sessions/Playing/Stopped", post(playback::report_progress))
+        .route("/Users/Items/:id/Progress", get(playback::get_progress))
+        .layer(CorsLayer::permissive())
+        .layer(TraceLayer::new_for_http())
+        .with_state(state)
+}

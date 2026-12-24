@@ -1,0 +1,23 @@
+[package]
+name = "jellyrust-windows-slint"
+version = "0.1.0"
+edition = "2021"
+description = "Native Windows desktop media player for JellyRust built with Rust and Slint (native RGB24 frame rendering, Seasons & Artwork)"
+
+[dependencies]
+jellyrust-core = { path = "../../crates/jellyrust-core" }
+jellyrust-client = { path = "../../crates/jellyrust-client" }
+slint = { version = "1.9", default-features = false, features = [
+    "compat-1-2",
+    "std",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+tokio = { version = "1.42", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+
+[build-dependencies]
+slint-build = "1.9"

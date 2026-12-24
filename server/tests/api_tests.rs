@@ -1,0 +1,438 @@
+use axum::{
+    body::Body,
+    http::{header, Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use jellyrust_core::{
+    AuthResponse, CreateLibraryRequest, ItemsResponse, LibraryDto, LibraryKind,
+    PlaybackProgressDto, PlaybackProgressRequest, RegisterRequest, ScanReport, SeriesDetailDto,
+    SeriesListResponse,
+};
+use jellyrust_server::{build_app, config::ServerConfig};
+use tower::ServiceExt;
+
+#[tokio::test]
+async fn end_to_end_auth_scan_range_stream_subtitle_and_progress() {
+    let media_dir = tempfile::tempdir().unwrap();
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+
+    // Create a synthetic MP4 payload + sidecar Indonesian SRT subtitle + local poster thumbnail.
+    let video_path = media_dir.path().join("Sintel.2026.mp4");
+    let payload = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    tokio::fs::write(&video_path, payload).await.unwrap();
+
+    let srt_path = media_dir.path().join("Sintel.2026.id.srt");
+    tokio::fs::write(
+        &srt_path,
+        "1\r\n00:00:01,000 --> 00:00:03,500\r\nSelamat datang di JellyRust!\r\n",
+    )
+    .await
+    .unwrap();
+
+    // Synthetic JPEG header bytes for sidecar thumbnail verification
+    let thumb_path = media_dir.path().join("Sintel.2026.jpg");
+    tokio::fs::write(&thumb_path, b"\xFF\xD8\xFF\xE0JFIF-MOCK")
+        .await
+        .unwrap();
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test JellyRust STB".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false, // Deterministic offline test
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+
+    let (app, _) = build_app(config).await.unwrap();
+
+    // 0. Verify /System/Info/Public reports transcoding_enabled = false
+    let info_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/System/Info/Public")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(info_resp.status(), StatusCode::OK);
+    let sys_info: jellyrust_core::PublicSystemInfo =
+        serde_json::from_slice(&info_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(!sys_info.transcoding_enabled);
+
+    // 1. Register initial admin user
+    let reg_req = Request::builder()
+        .method("POST")
+        .uri("/Users/Register")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(
+            serde_json::to_vec(&RegisterRequest {
+                username: "admin".into(),
+                password: "password123".into(),
+            })
+            .unwrap(),
+        ))
+        .unwrap();
+    let reg_resp = app.clone().oneshot(reg_req).await.unwrap();
+    assert_eq!(reg_resp.status(), StatusCode::OK);
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(auth.user.is_admin);
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // 2. Create library pointing to temp media dir
+    let lib_req = Request::builder()
+        .method("POST")
+        .uri("/Libraries")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, &bearer)
+        .body(Body::from(
+            serde_json::to_vec(&CreateLibraryRequest {
+                name: "Movies".into(),
+                path: media_dir.path().to_string_lossy().to_string(),
+                kind: LibraryKind::Movies,
+            })
+            .unwrap(),
+        ))
+        .unwrap();
+    let lib_resp = app.clone().oneshot(lib_req).await.unwrap();
+    assert_eq!(lib_resp.status(), StatusCode::OK);
+    let lib: LibraryDto =
+        serde_json::from_slice(&lib_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    // 3. Trigger library scan
+    let scan_req = Request::builder()
+        .method("POST")
+        .uri(format!("/Libraries/{}/Scan", lib.id))
+        .header(header::AUTHORIZATION, &bearer)
+        .body(Body::empty())
+        .unwrap();
+    let scan_resp = app.clone().oneshot(scan_req).await.unwrap();
+    assert_eq!(scan_resp.status(), StatusCode::OK);
+    let report: ScanReport =
+        serde_json::from_slice(&scan_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(report.added_items, 1);
+    assert_eq!(report.subtitles_indexed, 1);
+    assert_eq!(report.artwork_fetched, 1);
+
+    // 4. List items and inspect indexed subtitle & poster
+    let items_req = Request::builder()
+        .method("GET")
+        .uri("/Items")
+        .header(header::AUTHORIZATION, &bearer)
+        .body(Body::empty())
+        .unwrap();
+    let items_resp = app.clone().oneshot(items_req).await.unwrap();
+    assert_eq!(items_resp.status(), StatusCode::OK);
+    let items: ItemsResponse =
+        serde_json::from_slice(&items_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(items.items.len(), 1);
+    let item = &items.items[0];
+    assert_eq!(item.subtitles.len(), 1);
+    assert_eq!(item.subtitles[0].language, "id");
+    assert!(item.has_poster);
+
+    // 4b. Verify Primary Thumbnail endpoint
+    let img_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/Items/{}/Images/Primary?api_key={}",
+            item.id, auth.access_token
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let img_resp = app.clone().oneshot(img_req).await.unwrap();
+    assert_eq!(img_resp.status(), StatusCode::OK);
+    assert_eq!(
+        img_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/jpeg"
+    );
+    let img_bytes = img_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(img_bytes.starts_with(b"\xFF\xD8\xFF"));
+
+    // 5. Verify HTTP 206 Range Direct Play streaming
+    let stream_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/Videos/{}/stream?api_key={}",
+            item.id, auth.access_token
+        ))
+        .header(header::RANGE, "bytes=10-19")
+        .body(Body::empty())
+        .unwrap();
+    let stream_resp = app.clone().oneshot(stream_req).await.unwrap();
+    assert_eq!(stream_resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        stream_resp
+            .headers()
+            .get(header::CONTENT_RANGE)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        format!("bytes 10-19/{}", payload.len())
+    );
+    let chunk = stream_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&chunk[..], b"ABCDEFGHIJ");
+
+    // 5b. Verify HLS transcoding endpoint returns 501 Not Implemented when transcoding is disabled
+    let hls_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/Videos/{}/master.m3u8?api_key={}",
+            item.id, auth.access_token
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let hls_resp = app.clone().oneshot(hls_req).await.unwrap();
+    assert_eq!(hls_resp.status(), StatusCode::NOT_IMPLEMENTED);
+
+    // 6. Verify SRT -> WebVTT subtitle endpoint
+    let sub_req = Request::builder()
+        .method("GET")
+        .uri(format!(
+            "/Videos/{}/Subtitles/{}/Stream.vtt?api_key={}",
+            item.id, item.subtitles[0].id, auth.access_token
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let sub_resp = app.clone().oneshot(sub_req).await.unwrap();
+    assert_eq!(sub_resp.status(), StatusCode::OK);
+    let vtt_text = String::from_utf8(
+        sub_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(vtt_text.starts_with("WEBVTT"));
+    assert!(vtt_text.contains("00:00:01.000 --> 00:00:03.500"));
+    assert!(vtt_text.contains("Selamat datang di JellyRust!"));
+
+    // 7. Report watch progress and verify /Items/Resume
+    let prog_req = Request::builder()
+        .method("POST")
+        .uri("/Sessions/Playing/Progress")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, &bearer)
+        .body(Body::from(
+            serde_json::to_vec(&PlaybackProgressRequest {
+                item_id: item.id.clone(),
+                position_secs: 142.5,
+                is_paused: false,
+                played: Some(false),
+            })
+            .unwrap(),
+        ))
+        .unwrap();
+    let prog_resp = app.clone().oneshot(prog_req).await.unwrap();
+    assert_eq!(prog_resp.status(), StatusCode::OK);
+    let prog: PlaybackProgressDto =
+        serde_json::from_slice(&prog_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!((prog.position_secs - 142.5).abs() < 0.01);
+
+    let resume_req = Request::builder()
+        .method("GET")
+        .uri("/Items/Resume")
+        .header(header::AUTHORIZATION, &bearer)
+        .body(Body::empty())
+        .unwrap();
+    let resume_resp = app.clone().oneshot(resume_req).await.unwrap();
+    assert_eq!(resume_resp.status(), StatusCode::OK);
+    let resume: ItemsResponse =
+        serde_json::from_slice(&resume_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(resume.items.len(), 1);
+    assert!((resume.items[0].playback_position_secs - 142.5).abs() < 0.01);
+}
+
+#[tokio::test]
+async fn scans_tv_series_seasons_and_ordered_episodes() {
+    let shows_dir = tempfile::tempdir().unwrap();
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+
+    // Create a multi-season TV show directory layout
+    let s1 = shows_dir.path().join("Severance").join("Season 01");
+    let s2 = shows_dir.path().join("Severance").join("Season 02");
+    tokio::fs::create_dir_all(&s1).await.unwrap();
+    tokio::fs::create_dir_all(&s2).await.unwrap();
+
+    tokio::fs::write(shows_dir.path().join("Severance").join("poster.jpg"), b"\xFF\xD8\xFFPOSTER")
+        .await
+        .unwrap();
+    tokio::fs::write(s1.join("S01E02 - Half Loop.mp4"), b"ep2")
+        .await
+        .unwrap();
+    tokio::fs::write(s1.join("S01E01 - Good News About Hell.mp4"), b"ep1")
+        .await
+        .unwrap();
+    tokio::fs::write(s2.join("S02E01 - Hello Ms Cobel.mp4"), b"s2e1")
+        .await
+        .unwrap();
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test TV Shows".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // Register admin
+    let reg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "tvadmin".into(),
+                        password: "secret".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // Add & scan TV library
+    let lib_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Libraries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::to_vec(&CreateLibraryRequest {
+                        name: "TV Shows".into(),
+                        path: shows_dir.path().to_string_lossy().to_string(),
+                        kind: LibraryKind::Shows,
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let lib: LibraryDto =
+        serde_json::from_slice(&lib_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    let scan_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Libraries/{}/Scan", lib.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let report: ScanReport =
+        serde_json::from_slice(&scan_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(report.added_items, 3);
+    assert_eq!(report.series_indexed, 1);
+
+    // List TV Shows
+    let shows_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Shows")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(shows_resp.status(), StatusCode::OK);
+    let shows: SeriesListResponse =
+        serde_json::from_slice(&shows_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(shows.series.len(), 1);
+    let series = &shows.series[0];
+    assert_eq!(series.name, "Severance");
+    assert_eq!(series.season_count, 2);
+    assert_eq!(series.episode_count, 3);
+    assert!(series.has_poster);
+
+    // Fetch Show Detail with ordered Seasons & Episodes
+    let detail_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/Shows/{}", series.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(detail_resp.status(), StatusCode::OK);
+    let detail: SeriesDetailDto =
+        serde_json::from_slice(&detail_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(detail.seasons.len(), 2);
+    assert_eq!(detail.seasons[0].season_number, 1);
+    assert_eq!(detail.seasons[0].episodes.len(), 2);
+    assert_eq!(detail.seasons[0].episodes[0].episode_number, Some(1));
+    assert_eq!(detail.seasons[0].episodes[1].episode_number, Some(2));
+    assert_eq!(detail.seasons[1].season_number, 2);
+    assert_eq!(detail.seasons[1].episodes.len(), 1);
+
+    // Verify Series Primary Poster endpoint
+    let poster_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/Shows/{}/Images/Primary?api_key={}",
+                    series.id, auth.access_token
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(poster_resp.status(), StatusCode::OK);
+}
