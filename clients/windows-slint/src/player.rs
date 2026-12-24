@@ -1,11 +1,7 @@
 use jellyrust_core::{PlaybackInfoDto, StreamMode};
 
 /// Modular media playback controller for the Windows Slint native app.
-///
-/// Architecture note:
-/// - Tracks active stream URL (Direct Play HTTP Range vs FFmpeg HLS), subtitle index, and position.
-/// - Ready to bind to native Windows Media Foundation (`windows` crate `IMFMediaEngine`) or
-///   `libmpv` / `gstreamer` frame textures rendered directly into `slint::Image`.
+/// Always defaults to Direct Play when the server has transcoding disabled (1GB RAM STB).
 #[derive(Debug, Clone)]
 pub struct NativePlayerState {
     pub playback: PlaybackInfoDto,
@@ -16,9 +12,17 @@ pub struct NativePlayerState {
 }
 
 impl NativePlayerState {
-    pub fn start(playback: PlaybackInfoDto) -> Self {
-        let mode = playback.recommended_mode;
-        let position_secs = playback.item.playback_position_secs;
+    pub fn start(playback: PlaybackInfoDto, resume: bool, transcoding_enabled: bool) -> Self {
+        let mode = if transcoding_enabled {
+            playback.recommended_mode
+        } else {
+            StreamMode::Direct
+        };
+        let position_secs = if resume && !playback.item.played && playback.item.playback_position_secs > 5.0 {
+            playback.item.playback_position_secs
+        } else {
+            0.0
+        };
         let subtitle_index = if playback.subtitle_urls.is_empty() {
             None
         } else {
@@ -109,5 +113,82 @@ pub fn format_secs(secs: f64) -> String {
         format!("{h:02}:{m:02}:{s:02}")
     } else {
         format!("{m:02}:{s:02}")
+    }
+}
+
+pub fn format_resolution(width: Option<i32>, height: Option<i32>) -> String {
+    match (width, height) {
+        (Some(w), Some(h)) if h >= 2000 || w >= 3800 => "4K".into(),
+        (_, Some(h)) if h >= 1000 => "1080p".into(),
+        (_, Some(h)) if h >= 700 => "720p".into(),
+        (_, Some(h)) if h > 0 => format!("{h}p"),
+        _ => String::new(),
+    }
+}
+
+pub fn format_resolution_detail(width: Option<i32>, height: Option<i32>) -> String {
+    let tag = format_resolution(width, height);
+    match (width, height) {
+        (Some(w), Some(h)) if w > 0 && h > 0 => {
+            if tag.is_empty() {
+                format!("{w}×{h}")
+            } else {
+                format!("{w}×{h} ({tag})")
+            }
+        }
+        _ if !tag.is_empty() => tag,
+        _ => "Otomatis".into(),
+    }
+}
+
+pub fn format_codec(raw: Option<&str>) -> String {
+    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return String::new();
+    };
+    let l = s.to_lowercase();
+    if l == "hevc" {
+        "HEVC (H.265)".into()
+    } else if l.starts_with("hevc ") {
+        format!("HEVC (H.265) {}", &s[5..])
+    } else if l == "h264" {
+        "H.264 (AVC)".into()
+    } else if l.starts_with("h264 ") {
+        format!("H.264 (AVC) {}", &s[5..])
+    } else if l == "eac3" {
+        "EAC3 (DD+)".into()
+    } else if l.starts_with("eac3 ") {
+        format!("EAC3 (DD+) {}", &s[5..])
+    } else if l == "ac3" {
+        "AC3 (Dolby)".into()
+    } else if l.starts_with("ac3 ") {
+        format!("AC3 (Dolby) {}", &s[4..])
+    } else {
+        s.to_uppercase()
+    }
+}
+
+pub fn format_bitrate(bps: Option<i64>) -> String {
+    match bps {
+        Some(b) if b >= 1_000_000 => format!("{:.1} Mbps", b as f64 / 1_000_000.0),
+        Some(b) if b > 0 => format!("{} kbps", b / 1000),
+        _ => "—".into(),
+    }
+}
+
+pub fn format_bytes(bytes: i64) -> String {
+    if bytes <= 0 {
+        return "—".into();
+    }
+    let units = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = bytes as f64;
+    let mut idx = 0;
+    while v >= 1024.0 && idx < units.len() - 1 {
+        v /= 1024.0;
+        idx += 1;
+    }
+    if v >= 10.0 || idx < 2 {
+        format!("{v:.0} {}", units[idx])
+    } else {
+        format!("{v:.1} {}", units[idx])
     }
 }

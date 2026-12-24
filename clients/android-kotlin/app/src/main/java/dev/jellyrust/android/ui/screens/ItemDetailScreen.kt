@@ -273,14 +273,18 @@ fun ItemDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Info Media & Subtitle",
+                        text = "Info Codec, Media & Subtitle",
                         style = MaterialTheme.typography.titleSmall,
                         color = CinemaColors.TextPrimary,
                     )
+                    val bitrateText = item.bitrate?.takeIf { it > 0 }?.let { bps ->
+                        if (bps >= 1_000_000L) String.format("%.1f Mbps", bps / 1_000_000.0) else "${bps / 1000L} kbps"
+                    }
                     val techSummary = listOfNotNull(
                         "Container: ${item.container.uppercase()}",
-                        item.videoCodec?.let { "Video: ${it.uppercase()}" },
-                        item.audioCodec?.let { "Audio: ${it.uppercase()}" },
+                        item.videoCodec?.takeIf { it.isNotBlank() }?.let { "Video: ${it.uppercase()}" },
+                        item.audioCodec?.takeIf { it.isNotBlank() }?.let { "Audio: ${it.uppercase()}" },
+                        bitrateText?.let { "Bitrate: $it" },
                         size.takeIf { it.isNotEmpty() }?.let { "Ukuran: $it" },
                     ).joinToString(" · ")
                     Text(

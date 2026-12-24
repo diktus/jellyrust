@@ -4,19 +4,22 @@ import { Theme } from "../theme.slint";
 export component PlayerBar inherits Rectangle {
     in property <bool> active: false;
     in property <string> title: "";
+    in property <string> codec-summary: "";
     in property <string> stream-mode: "Direct Play";
     in property <string> subtitle-label: "Off";
     in property <string> time-label: "00:00 / 00:00";
     in property <bool> is-playing: false;
+    in property <bool> transcoding-enabled: false;
     in-out property <float> progress: 0.0;
 
     callback toggle-play();
     callback toggle-stream-mode();
     callback cycle-subtitle();
+    callback open-codec-info();
     callback seek-changed(float);
     callback stop-playback();
 
-    height: active ? 84px : 0px;
+    height: active ? 88px : 0px;
     background: Theme.bg-surface;
     border-color: Theme.border-subtle;
     border-width: active ? 1px : 0px;
@@ -30,39 +33,42 @@ export component PlayerBar inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            width: 240px;
+            width: 280px;
+            spacing: 2px;
             Text {
                 text: title;
                 color: Theme.text-primary;
                 font-size: 14px;
-                font-weight: 600;
+                font-weight: 700;
                 overflow: elide;
             }
             Text {
-                text: stream-mode + " · Sub: " + subtitle-label;
-                color: Theme.text-muted;
+                text: codec-summary != "" ? codec-summary : (stream-mode + " · Sub: " + subtitle-label);
+                color: Theme.accent-bright;
                 font-size: 11px;
+                font-weight: 600;
                 overflow: elide;
             }
         }
 
         VerticalLayout {
             alignment: center;
-            spacing: 4px;
+            spacing: 5px;
             horizontal-stretch: 1;
 
             HorizontalLayout {
                 alignment: center;
-                spacing: 10px;
+                spacing: 8px;
 
                 Rectangle {
-                    width: 82px;
+                    width: 88px;
                     height: 30px;
                     border-radius: 6px;
-                    background: Theme.accent;
+                    background: Theme.play-white;
                     Text {
-                        text: is-playing ? "Pause" : "Play";
-                        color: Theme.accent-ink;
+                        text: is-playing ? "⏸ Pause" : "▶ Putar";
+                        color: Theme.play-white-ink;
+                        font-size: 12px;
                         font-weight: 700;
                         horizontal-alignment: center;
                         vertical-alignment: center;
@@ -74,11 +80,29 @@ export component PlayerBar inherits Rectangle {
                     width: 96px;
                     height: 30px;
                     border-radius: 6px;
+                    background: Theme.accent-soft;
+                    border-color: Theme.accent;
+                    border-width: 1px;
+                    Text {
+                        text: "ℹ Codec";
+                        color: Theme.accent-bright;
+                        font-size: 12px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { clicked => { root.open-codec-info(); } }
+                }
+
+                if transcoding-enabled : Rectangle {
+                    width: 96px;
+                    height: 30px;
+                    border-radius: 6px;
                     background: Theme.bg-elevated;
                     border-color: Theme.border-subtle;
                     border-width: 1px;
                     Text {
-                        text: "Direct/HLS";
+                        text: stream-mode == "Direct Play" ? "Direct" : "HLS";
                         color: Theme.text-primary;
                         font-size: 12px;
                         horizontal-alignment: center;
@@ -88,18 +112,19 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 84px;
+                    width: 108px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.bg-elevated;
                     border-color: Theme.border-subtle;
                     border-width: 1px;
                     Text {
-                        text: "Subtitle";
+                        text: "Sub: " + subtitle-label;
                         color: Theme.text-primary;
-                        font-size: 12px;
+                        font-size: 11px;
                         horizontal-alignment: center;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                     TouchArea { clicked => { root.cycle-subtitle(); } }
                 }
@@ -115,6 +140,7 @@ export component PlayerBar inherits Rectangle {
                         text: "Stop";
                         color: Theme.danger;
                         font-size: 12px;
+                        font-weight: 600;
                         horizontal-alignment: center;
                         vertical-alignment: center;
                     }
@@ -135,7 +161,7 @@ export component PlayerBar inherits Rectangle {
                 }
                 Text {
                     text: time-label;
-                    color: Theme.text-muted;
+                    color: Theme.text-secondary;
                     font-size: 11px;
                     vertical-alignment: center;
                 }

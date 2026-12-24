@@ -11,17 +11,27 @@ struct JellyRustMacApp: App {
                     LoginView()
                 } else {
                     LibraryView()
-                        .sheet(item: $appState.activeItem) { item in
-                            PlayerView(item: item) {
-                                appState.activeItem = nil
-                                Task { await appState.refreshAll() }
-                            }
+                        .sheet(item: $appState.activePlayback) { req in
+                            PlayerView(
+                                request: req,
+                                onPlayNext: { nextItem, remaining in
+                                    appState.startPlayback(nextItem, resume: false, queue: remaining)
+                                },
+                                onClose: {
+                                    appState.activePlayback = nil
+                                    Task { await appState.refreshAll() }
+                                }
+                            )
                         }
                 }
             }
             .environment(appState)
             .preferredColorScheme(.dark)
-            .frame(minWidth: 960, minHeight: 620)
+            .tint(CinemaColors.accentCyan)
+            .frame(minWidth: 1020, minHeight: 660)
+            .task {
+                await appState.restoreSessionIfAvailable()
+            }
         }
     }
 }

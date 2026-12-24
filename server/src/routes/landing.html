@@ -3,157 +3,511 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="color-scheme" content="dark light" />
-  <title>JellyRust STB Server</title>
+  <meta name="color-scheme" content="dark" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300a4dc'/%3E%3Cpath d='M12 8.5v15l12-7.5z' fill='%2303131b'/%3E%3C/svg%3E" />
+  <title>JellyRust — Admin Console</title>
   <style>
-    :root { color-scheme: dark; --bg: #0d0f12; --card: #151920; --line: #28303d; --ink: #f2efe9; --muted: #9aa3b2; --accent: #e59a3c; --ok: #46c37b; accent-color: var(--accent); }
-    * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.5; padding: 2rem 1rem; }
-    main { max-width: 780px; margin: 0 auto; display: grid; gap: 1.25rem; }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 1.25rem 1.5rem; }
-    h1, h2, h3 { margin: 0 0 .5rem; }
-    h1 { font-size: 1.5rem; display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-    h2 { font-size: 1.15rem; }
-    .badge { font-size: .75rem; background: rgba(229,154,60,.16); color: var(--accent); border: 1px solid rgba(229,154,60,.4); border-radius: 999px; padding: .15rem .6rem; }
-    .badge.ok { background: rgba(70,195,123,.14); color: var(--ok); border-color: rgba(70,195,123,.4); }
-    p, li { color: var(--muted); margin: .25rem 0; font-size: .94rem; }
-    code { color: var(--ink); background: #0b0d10; padding: .15rem .4rem; border-radius: 6px; font-size: .86em; }
-    form { display: grid; gap: .65rem; margin-top: .75rem; }
-    input, select, textarea, button { font: inherit; padding: .6rem .8rem; border-radius: 8px; border: 1px solid var(--line); background: #0d0f12; color: var(--ink); }
-    textarea { min-height: 92px; font-family: ui-monospace, monospace; font-size: .82rem; }
-    button { background: var(--accent); color: #141008; border: none; font-weight: 700; cursor: pointer; }
-    button.sec { background: #1c222b; color: var(--ink); border: 1px solid var(--line); }
-    button.sm { padding: .32rem .65rem; font-size: .82rem; }
-    .row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; }
-    .msg { font-size: .9rem; color: var(--accent); margin-top: .5rem; word-break: break-word; }
-    ul { padding-left: 1.2rem; display: grid; gap: .45rem; }
-    .folder-list { list-style: none; padding: 0; margin-top: .75rem; display: grid; gap: .45rem; }
-    .folder-item { display: flex; justify-content: space-between; align-items: center; gap: .5rem; padding: .5rem .7rem; background: #0d0f12; border: 1px solid var(--line); border-radius: 8px; }
-    a { color: var(--accent); }
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #0c0e12;
+      --bg-surface: #141820;
+      --bg-surface-2: #1c222d;
+      --bg-elevated: #232a37;
+      --bg-glass: rgba(12, 14, 18, 0.84);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink-primary: #f3f6fa;
+      --ink-secondary: #a4b0c2;
+      --ink-muted: #707d92;
+      --accent: #00a4dc;
+      --accent-hover: #24b8ec;
+      --accent-soft: rgba(0, 164, 220, 0.16);
+      --accent-ink: #04131a;
+      --ok: #38c97a;
+      --ok-soft: rgba(56, 201, 122, 0.15);
+      --danger: #e85d5d;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 18px;
+      --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.42);
+      accent-color: var(--accent);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(ellipse 70% 45% at 50% 0%, rgba(0, 164, 220, 0.12), transparent 60%),
+        var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    [hidden] { display: none !important; }
+    a { color: var(--accent-hover); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: 64px;
+      padding: 0 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.7rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      font-size: 1.18rem;
+      color: var(--ink-primary);
+    }
+
+    .brand-mark {
+      width: 32px;
+      height: 32px;
+      border-radius: 9px;
+      background: linear-gradient(145deg, #00c4ff, #0077b6);
+      display: grid;
+      place-items: center;
+      color: #03131b;
+      box-shadow: 0 4px 14px rgba(0, 164, 220, 0.35);
+    }
+
+    main {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 1.5rem 1.25rem 3.5rem;
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    .card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1.35rem 1.5rem;
+      box-shadow: var(--shadow-card);
+      display: grid;
+      gap: 0.8rem;
+    }
+
+    .hero-card {
+      background: linear-gradient(135deg, rgba(0, 164, 220, 0.14), rgba(20, 24, 32, 0.96) 55%), var(--bg-surface);
+      border-radius: var(--radius-lg);
+    }
+
+    h1, h2, h3 { margin: 0; }
+    h1 { font-size: 1.45rem; display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+    h2 { font-size: 1.08rem; }
+    p, li { color: var(--ink-secondary); margin: 0; font-size: 0.9rem; }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.18rem 0.62rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-hover);
+      border: 1px solid rgba(0, 164, 220, 0.35);
+    }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(56, 201, 122, 0.4); }
+    .pill.muted { background: rgba(255, 255, 255, 0.06); color: var(--ink-secondary); border-color: var(--border-subtle); }
+
+    code {
+      color: #cbe7f6;
+      background: #0a0c10;
+      padding: 0.14rem 0.42rem;
+      border-radius: 5px;
+      font-size: 0.84em;
+    }
+
+    form { display: grid; gap: 0.7rem; }
+
+    input, select, textarea, button {
+      font: inherit;
+      color: var(--ink-primary);
+    }
+
+    input, select, textarea {
+      width: 100%;
+      padding: 0.68rem 0.88rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: #0e1117;
+      outline: none;
+    }
+
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    textarea {
+      min-height: 92px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.4rem;
+      padding: 0.62rem 1.05rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .btn:hover { text-decoration: none; }
+    .btn-primary { background: var(--accent); color: var(--accent-ink); }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-white { background: #fff; color: #080a0f; font-weight: 700; }
+    .btn-white:hover { background: #e8eef5; }
+    .btn-sec { background: var(--bg-elevated); color: var(--ink-primary); border-color: var(--border-subtle); }
+    .btn-sec:hover { background: #2c3545; border-color: var(--border-strong); }
+    .btn-danger { background: rgba(232, 93, 93, 0.14); color: #ff8e8e; border-color: rgba(232, 93, 93, 0.36); }
+    .btn-danger:hover { background: var(--danger); color: #fff; }
+    .btn-sm { padding: 0.38rem 0.72rem; font-size: 0.8rem; }
+
+    .row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+    .msg { font-size: 0.88rem; color: var(--accent-hover); word-break: break-word; min-height: 1.1em; }
+
+    .tab-bar {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      padding: 0.5rem 0.95rem;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface-2);
+      color: var(--ink-secondary);
+      font-weight: 600;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+    .tab-btn[aria-selected="true"] {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent-hover);
+    }
+
+    .item-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .item-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.65rem 0.85rem;
+      background: #0e1218;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      font-size: 0.88rem;
+      color: var(--ink-primary);
+    }
+
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      container-type: inline-size;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      background: #0d1118;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.86rem;
+      text-align: left;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      background: #141a24;
+      z-index: 2;
+    }
+
+    th, td {
+      padding: 0.7rem 0.85rem;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: middle;
+    }
+
+    thead th {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+    }
+
+    tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      background: #0d1118;
+      font-weight: 600;
+    }
+
+    @container (width < 600px) {
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tr {
+        margin: 0.6rem;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface);
+      }
+      tbody th { background: #18202c; }
+      td { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+      td::before { content: attr(data-label); font-size: 0.74rem; color: var(--ink-muted); font-weight: 600; }
+    }
   </style>
 </head>
 <body>
+  <header class="topbar">
+    <a href="/web" class="brand-lockup" style="text-decoration:none;">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+      </span>
+      <span>JellyRust <span style="color:var(--accent-hover); font-weight:600; font-size:.9rem;">Admin</span></span>
+    </a>
+    <div class="row">
+      <a href="/web" class="btn btn-white btn-sm">▶ Buka Web Player</a>
+      <button type="button" id="btn-logout" class="btn btn-sec btn-sm" hidden>Keluar</button>
+    </div>
+  </header>
+
   <main>
-    <section class="card">
+    <section class="card hero-card">
       <div class="row" style="justify-content:space-between;">
-        <h1>JellyRust Server <span class="badge" id="mode-badge">Direct Play Only</span></h1>
-        <a href="/web" style="text-decoration:none; background:var(--accent); color:#141008; padding:.45rem .85rem; border-radius:8px; font-weight:700; font-size:.86rem;">▶ Buka Web Player</a>
+        <h1>Konsol Administrasi Server <span class="pill" id="mode-badge">Direct Play Only</span></h1>
+        <span class="pill muted" id="user-badge" hidden>Belum masuk</span>
       </div>
       <p id="server-info">Memuat status server...</p>
+      <div class="tab-bar" id="admin-tabs" hidden role="tablist">
+        <button type="button" class="tab-btn" data-tab="libraries" aria-selected="true">Perpustakaan Media</button>
+        <button type="button" class="tab-btn" data-tab="gdrive" aria-selected="false">Google Drive Native</button>
+        <button type="button" class="tab-btn" data-tab="users" aria-selected="false">Kelola Pengguna</button>
+        <button type="button" class="tab-btn" data-tab="tmdb" aria-selected="false">TMDB &amp; Metadata</button>
+      </div>
     </section>
 
     <section class="card" id="auth-card">
-      <h2>1. Daftar Admin / Masuk</h2>
-      <p>Akun pertama yang didaftarkan otomatis menjadi Administrator.</p>
+      <h2>Masuk Administrator</h2>
+      <p>Akun pertama yang didaftarkan otomatis menjadi Administrator. Sesi otomatis sinkron dengan Web Player.</p>
       <form id="auth-form">
-        <input id="u" placeholder="Username (mis. admin)" required />
-        <input id="p" type="password" placeholder="Password (min. 4 karakter)" required />
+        <input id="u" placeholder="Username (mis. admin)" autocomplete="username" required />
+        <input id="p" type="password" placeholder="Password (min. 4 karakter)" autocomplete="current-password" required />
         <div class="row">
-          <button type="submit">Masuk</button>
-          <button type="button" class="sec" id="btn-reg">Daftar Admin Baru</button>
+          <button type="submit" class="btn btn-primary">Masuk</button>
+          <button type="button" class="btn btn-sec" id="btn-reg">Daftar Admin Baru</button>
         </div>
       </form>
       <div class="msg" id="auth-msg"></div>
     </section>
 
-    <section class="card" id="gdrive-card" hidden>
+    <section class="card" id="pane-libraries" hidden>
+      <h2>Kelola Perpustakaan (Lokal STB &amp; Google Drive)</h2>
+      <p>Path bisa berupa folder lokal (<code>/mnt/hdd/Movies</code>), <code>gdrive://&lt;folder_id&gt;</code>, atau langsung tempel URL folder Google Drive.</p>
+      <form id="lib-form">
+        <input id="lname" placeholder="Nama Library (mis. Movie / Serial)" required />
+        <input id="lpath" placeholder="Path Lokal atau URL Folder Google Drive / gdrive://..." required />
+        <div class="row">
+          <select id="lkind" style="flex:1;">
+            <option value="movies">Movies</option>
+            <option value="shows">TV Shows (Season/Episode)</option>
+            <option value="music">Music</option>
+            <option value="mixed">Mixed</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Tambah Library &amp; Scan</button>
+        </div>
+      </form>
+      <div class="msg" id="lib-msg"></div>
+      <ul id="lib-list" class="item-list"></ul>
+    </section>
+
+    <section class="card" id="pane-gdrive" hidden>
       <div class="row" style="justify-content:space-between;">
-        <h2>2. Integrasi Google Drive Native (Tanpa rclone)</h2>
-        <span class="badge" id="gd-status-badge">Belum terhubung</span>
+        <h2>Integrasi Google Drive Native (Tanpa rclone)</h2>
+        <span class="pill" id="gd-status-badge">Belum terhubung</span>
       </div>
       <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (0 cache disk, hemat RAM 1GB STB).</p>
 
-      <div class="row" style="margin-top:.75rem;">
-        <select id="gd-mode" aria-label="Mode Autentikasi Google Drive">
+      <div class="row">
+        <select id="gd-mode" style="flex:1;" aria-label="Mode Autentikasi Google Drive">
           <option value="oauth2">OAuth2 (Google Drive Pribadi)</option>
           <option value="service_account">Service Account JSON (Shared Drive / Folder Shared)</option>
         </select>
-        <button type="button" class="sec sm" id="btn-gd-verify">Tes Koneksi</button>
-        <button type="button" class="sec sm" id="btn-gd-disconnect">Putuskan</button>
+        <button type="button" class="btn btn-sec btn-sm" id="btn-gd-verify">Tes Koneksi</button>
+        <button type="button" class="btn btn-danger btn-sm" id="btn-gd-disconnect">Putuskan</button>
       </div>
 
       <form id="gd-oauth-form">
         <input id="gd-cid" placeholder="Google OAuth Client ID (*.apps.googleusercontent.com)" />
         <input id="gd-csec" type="password" placeholder="Google OAuth Client Secret" />
         <div class="row">
-          <button type="button" class="sec sm" id="btn-gd-authurl">1) Buat Link Otorisasi Google</button>
+          <button type="button" class="btn btn-sec btn-sm" id="btn-gd-authurl">1) Buat Link Otorisasi Google</button>
           <span id="gd-authlink-wrap"></span>
         </div>
         <input id="gd-code" placeholder="Opsional: Tempel Authorization Code dari redirect URL (?code=...)" />
         <input id="gd-rtok" type="password" placeholder="Atau langsung tempel Refresh Token (1//...)" />
         <div class="row">
-          <button type="button" class="sec" id="btn-gd-exchange">Tukar Auth Code → Simpan</button>
-          <button type="submit">Simpan Refresh Token &amp; Verifikasi</button>
+          <button type="button" class="btn btn-sec" id="btn-gd-exchange">Tukar Auth Code → Simpan</button>
+          <button type="submit" class="btn btn-primary">Simpan Refresh Token &amp; Verifikasi</button>
         </div>
       </form>
 
       <form id="gd-sa-form" hidden>
         <textarea id="gd-sa-json" placeholder='Tempel seluruh isi file Service Account JSON ({"type":"service_account","client_email":...})'></textarea>
-        <button type="submit">Simpan Service Account &amp; Verifikasi</button>
+        <button type="submit" class="btn btn-primary">Simpan Service Account &amp; Verifikasi</button>
       </form>
 
       <div class="msg" id="gd-msg"></div>
 
-      <div id="gd-browser" style="margin-top:1rem;" hidden>
+      <div id="gd-browser" hidden style="display:grid; gap:.65rem;">
         <div class="row" style="justify-content:space-between;">
           <strong>Folder Google Drive Anda</strong>
-          <button type="button" class="sec sm" id="btn-gd-root">Root (My Drive)</button>
+          <button type="button" class="btn btn-sec btn-sm" id="btn-gd-root">Root (My Drive)</button>
         </div>
-        <ul id="gd-folders" class="folder-list"></ul>
+        <ul id="gd-folders" class="item-list"></ul>
       </div>
     </section>
 
-    <section class="card" id="lib-card" hidden>
-      <h2>3. Kelola Folder Media (Lokal STB atau Google Drive)</h2>
-      <p>Path bisa berupa folder lokal (<code>/mnt/hdd/Movies</code>), <code>gdrive://&lt;folder_id&gt;</code>, atau langsung tempel link folder Google Drive.</p>
-      <form id="lib-form">
-        <input id="lname" placeholder="Nama Library (mis. Movies / Drakor)" required />
-        <input id="lpath" placeholder="Path Lokal atau URL Folder Google Drive / gdrive://..." required />
-        <select id="lkind">
-          <option value="movies">Movies</option>
-          <option value="shows">TV Shows (Season/Episode)</option>
-          <option value="music">Music</option>
-          <option value="mixed">Mixed</option>
-        </select>
-        <button type="submit">Tambah Library &amp; Scan Media</button>
+    <section class="card" id="pane-users" hidden>
+      <div class="row" style="justify-content:space-between;">
+        <h2>Kelola Pengguna</h2>
+        <span class="pill" id="usr-count-badge">0 Pengguna</span>
+      </div>
+      <p>Tambahkan akun untuk anggota keluarga atau perangkat lain, atur role Admin/Pengguna, reset password, atau hapus akun.</p>
+
+      <form id="usr-create-form">
+        <div class="row">
+          <input id="usr-new-name" style="flex:1; min-width:160px;" placeholder="Username baru" required />
+          <input id="usr-new-pass" type="password" style="flex:1; min-width:160px;" placeholder="Password (min. 4 karakter)" required />
+          <select id="usr-new-role" style="width:170px;">
+            <option value="user">Pengguna Biasa</option>
+            <option value="admin">Administrator</option>
+          </select>
+          <button type="submit" class="btn btn-primary">+ Tambah User</button>
+        </div>
       </form>
-      <div class="msg" id="lib-msg"></div>
-      <ul id="lib-list"></ul>
+      <div class="msg" id="usr-msg"></div>
+
+      <div tabindex="0" role="region" aria-label="Daftar Pengguna JellyRust" class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Username</th>
+              <th>Role</th>
+              <th>Terdaftar</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="usr-tbody"></tbody>
+        </table>
+      </div>
     </section>
 
-    <section class="card">
-      <h2>Endpoint API Aktif</h2>
-      <ul>
-        <li><code>GET /health</code> · <code>GET /System/Info/Public</code></li>
-        <li><code>GET/POST/DELETE /Integrations/GoogleDrive</code> · <code>GET /Integrations/GoogleDrive/Folders</code></li>
-        <li><code>GET/POST /Libraries</code> · <code>POST /Libraries/:id/Scan</code></li>
-        <li><code>GET /Items</code> · <code>GET /Shows</code> · <code>GET /Items/Resume</code></li>
-        <li><code>GET /Videos/:id/stream</code> (HTTP 206 Direct Play · Lokal &amp; Google Drive)</li>
-      </ul>
+    <section class="card" id="pane-tmdb" hidden>
+      <div class="row" style="justify-content:space-between;">
+        <h2>The Movie Database (TMDB) — Poster &amp; .nfo</h2>
+        <span class="pill" id="tmdb-badge">Memeriksa...</span>
+      </div>
+      <p>Hubungkan API Key gratis dari <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a> untuk mencocokkan metadata film/serial dan mengunduh file <code>.nfo</code> langsung di Web Player.</p>
+      <form id="tmdb-form">
+        <input id="tmdb-key" type="password" placeholder="Tempel TMDB API Key (v3) atau Read Access Token (v4)" required />
+        <div class="row">
+          <select id="tmdb-lang" style="flex:1;">
+            <option value="id-ID">Bahasa Indonesia (id-ID, fallback en-US)</option>
+            <option value="en-US">English (en-US)</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Simpan &amp; Verifikasi</button>
+          <button type="button" id="tmdb-del" class="btn btn-danger">Hapus Key</button>
+        </div>
+      </form>
+      <div class="msg" id="tmdb-msg"></div>
     </section>
   </main>
 
   <script>
     let token = localStorage.getItem("jellyrust_token") || "";
+    let currentUser = null;
     const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     const authHeaders = (json = false) => json
       ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
       : { Authorization: `Bearer ${token}` };
 
+    function switchTab(name) {
+      document.querySelectorAll("#admin-tabs [data-tab]").forEach((btn) => {
+        btn.setAttribute("aria-selected", String(btn.dataset.tab === name));
+      });
+      ["libraries", "gdrive", "users", "tmdb"].forEach((t) => {
+        $(`pane-${t}`).hidden = t !== name;
+      });
+    }
+
+    document.querySelectorAll("#admin-tabs [data-tab]").forEach((btn) => {
+      btn.onclick = () => switchTab(btn.dataset.tab);
+    });
+
+    async function enterAdmin(user) {
+      currentUser = user;
+      $("auth-card").hidden = true;
+      $("admin-tabs").hidden = false;
+      $("btn-logout").hidden = false;
+      $("user-badge").hidden = false;
+      $("user-badge").textContent = `${user.username}${user.is_admin ? " · Admin" : " · User"}`;
+      switchTab("libraries");
+      loadLibs();
+      if (user.is_admin) {
+        loadGDriveStatus(false);
+        loadUsers();
+        loadTmdb();
+      }
+    }
+
     async function loadInfo() {
       const r = await fetch("/System/Info/Public");
       const d = await r.json();
-      $("server-info").textContent = `${d.server_name} v${d.version} · ID: ${d.id} · ffprobe: ${d.ffprobe_available ? "aktif" : "fallback"}`;
+      $("server-info").textContent = `${d.server_name} v${d.version} · ID: ${d.id} · ffprobe: ${d.ffprobe_available ? "aktif" : "fallback codec parser"}`;
       $("mode-badge").textContent = d.transcoding_enabled ? "Direct Play + Transcode" : "Direct Play Only (STB 1GB)";
       if (token) {
         const me = await fetch("/Users/Me", { headers: authHeaders() });
         if (me.ok) {
-          const u = await me.json();
-          $("auth-msg").textContent = `Masuk sebagai ${u.username}${u.is_admin ? " (Admin)" : ""}.`;
-          $("gdrive-card").hidden = false;
-          $("lib-card").hidden = false;
-          loadGDriveStatus(false);
-          loadLibs();
+          await enterAdmin(await me.json());
         } else {
           token = "";
           localStorage.removeItem("jellyrust_token");
@@ -166,18 +520,25 @@
       const r = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username: $("u").value, password: $("p").value })
+        body: JSON.stringify({ username: $("u").value.trim(), password: $("p").value })
       });
       const d = await r.json();
-      if (!r.ok) { $("auth-msg").textContent = d.message || "Gagal"; return; }
+      if (!r.ok) { $("auth-msg").textContent = d.message || "Gagal masuk"; return; }
       token = d.access_token;
       localStorage.setItem("jellyrust_token", token);
-      $("auth-msg").textContent = `Berhasil masuk sebagai ${d.user.username}${d.user.is_admin ? " (Admin)" : ""}.`;
-      $("gdrive-card").hidden = false;
-      $("lib-card").hidden = false;
-      loadGDriveStatus(false);
-      loadLibs();
+      await enterAdmin(d.user);
     }
+
+    $("btn-logout").onclick = () => {
+      token = "";
+      currentUser = null;
+      localStorage.removeItem("jellyrust_token");
+      $("auth-card").hidden = false;
+      $("admin-tabs").hidden = true;
+      $("btn-logout").hidden = true;
+      $("user-badge").hidden = true;
+      ["libraries", "gdrive", "users", "tmdb"].forEach((t) => { $(`pane-${t}`).hidden = true; });
+    };
 
     async function loadGDriveStatus(verify = false) {
       const r = await fetch(`/Integrations/GoogleDrive?verify=${verify}`, { headers: authHeaders() });
@@ -186,12 +547,12 @@
       const badge = $("gd-status-badge");
       if (st.configured) {
         badge.textContent = `Terhubung (${st.auth_mode}${st.account_email ? ": " + st.account_email : ""})`;
-        badge.classList.add("ok");
+        badge.className = "pill ok";
         $("gd-browser").hidden = false;
         loadDriveFolders("root");
       } else {
         badge.textContent = "Belum terhubung";
-        badge.classList.remove("ok");
+        badge.className = "pill";
         $("gd-browser").hidden = true;
       }
     }
@@ -200,34 +561,19 @@
       $("gd-folders").innerHTML = "<li>Memuat folder Google Drive...</li>";
       const r = await fetch(`/Integrations/GoogleDrive/Folders?parent_id=${encodeURIComponent(parentId)}`, { headers: authHeaders() });
       const data = await r.json();
-      if (!r.ok) {
-        $("gd-folders").innerHTML = `<li>${data.message || "Gagal memuat folder"}</li>`;
-        return;
-      }
+      if (!r.ok) { $("gd-folders").innerHTML = `<li>${esc(data.message || "Gagal memuat folder")}</li>`; return; }
       $("gd-folders").innerHTML = "";
-      if (data.length === 0) {
-        $("gd-folders").innerHTML = "<li>(Tidak ada subfolder di direktori ini)</li>";
-        return;
-      }
+      if (!data.length) { $("gd-folders").innerHTML = "<li>(Tidak ada subfolder)</li>"; return; }
       for (const f of data) {
         const li = document.createElement("li");
-        li.className = "folder-item";
-        const left = document.createElement("span");
-        left.innerHTML = `<strong>${f.name}</strong> <code>${f.gdrive_uri}</code>`;
-        const btns = document.createElement("div");
-        btns.className = "row";
-        const openBtn = document.createElement("button");
-        openBtn.type = "button"; openBtn.className = "sec sm"; openBtn.textContent = "Buka";
-        openBtn.onclick = () => loadDriveFolders(f.id);
-        const pickBtn = document.createElement("button");
-        pickBtn.type = "button"; pickBtn.className = "sm"; pickBtn.textContent = "Pilih Folder";
-        pickBtn.onclick = () => {
+        li.innerHTML = `<span><strong>${esc(f.name)}</strong> <code>${esc(f.gdrive_uri)}</code></span><div class="row"><button type="button" class="btn btn-sec btn-sm" data-open>Buka</button><button type="button" class="btn btn-primary btn-sm" data-pick>Pilih</button></div>`;
+        li.querySelector("[data-open]").onclick = () => loadDriveFolders(f.id);
+        li.querySelector("[data-pick]").onclick = () => {
           $("lname").value = f.name;
           $("lpath").value = f.gdrive_uri;
-          $("lib-msg").textContent = `Folder "${f.name}" (${f.gdrive_uri}) dipilih — klik Tambah Library & Scan Media.`;
+          $("lib-msg").textContent = `Folder "${f.name}" dipilih — klik Tambah Library & Scan.`;
+          switchTab("libraries");
         };
-        btns.append(openBtn, pickBtn);
-        li.append(left, btns);
         $("gd-folders").appendChild(li);
       }
     }
@@ -248,7 +594,7 @@
       });
       const d = await r.json();
       if (!r.ok) { $("gd-msg").textContent = d.message || "Gagal membuat link"; return; }
-      $("gd-authlink-wrap").innerHTML = `<a href="${d.auth_url}" target="_blank" rel="noopener">Klik di sini untuk login Google → salin parameter code=... dari address bar</a>`;
+      $("gd-authlink-wrap").innerHTML = `<a href="${esc(d.auth_url)}" target="_blank" rel="noopener">Login Google → salin parameter code=...</a>`;
     };
 
     $("btn-gd-exchange").onclick = async () => {
@@ -264,9 +610,8 @@
         })
       });
       const d = await r.json();
-      if (!r.ok) { $("gd-msg").textContent = d.message || "Gagal tukar code"; return; }
-      $("gd-msg").textContent = `Google Drive terhubung (${d.account_email || "OAuth2"})!`;
-      loadGDriveStatus(false);
+      $("gd-msg").textContent = r.ok ? `Google Drive terhubung (${d.account_email || "OAuth2"})!` : (d.message || "Gagal tukar code");
+      if (r.ok) loadGDriveStatus(false);
     };
 
     $("gd-oauth-form").onsubmit = async (e) => {
@@ -319,39 +664,138 @@
       $("lib-list").innerHTML = "";
       for (const l of libs) {
         const li = document.createElement("li");
-        li.innerHTML = `<strong>${l.name}</strong> (<code>${l.path}</code>) — ${l.item_count} item `;
-        const b = document.createElement("button");
-        b.className = "sec sm"; b.textContent = "Scan";
-        b.onclick = async () => {
+        li.innerHTML = `<span><strong>${esc(l.name)}</strong> <span class="pill muted">${esc(l.kind)}</span> <code>${esc(l.path)}</code> · ${l.item_count} item</span><div class="row"><button type="button" class="btn btn-sec btn-sm" data-scan>Scan Ulang</button><button type="button" class="btn btn-danger btn-sm" data-del>Hapus</button></div>`;
+        li.querySelector("[data-scan]").onclick = async () => {
           $("lib-msg").textContent = `Memindai ${l.name}...`;
           const sr = await fetch(`/Libraries/${l.id}/Scan`, { method: "POST", headers: authHeaders() });
           const rep = await sr.json();
           $("lib-msg").textContent = sr.ok
-            ? `Scan selesai: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} series, ${rep.subtitles_indexed} subtitle, ${rep.artwork_fetched} thumbnail.`
+            ? `Scan selesai: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} serial, ${rep.subtitles_indexed} subtitle.`
             : (rep.message || "Gagal scan");
           loadLibs();
         };
-        const del = document.createElement("button");
-        del.className = "sec sm";
-        del.style.marginLeft = ".35rem";
-        del.style.color = "#ff8e8e";
-        del.style.borderColor = "rgba(232,93,93,.4)";
-        del.textContent = "Hapus";
-        del.onclick = async () => {
-          if (!confirm(`Hapus library "${l.name}" (${l.path})?\nFile asli di Google Drive / disk lokal tidak akan terhapus.`)) return;
-          $("lib-msg").textContent = `Menghapus library ${l.name}...`;
+        li.querySelector("[data-del]").onclick = async () => {
+          if (!confirm(`Hapus library "${l.name}" (${l.path})?\nFile asli di Google Drive / disk tidak akan terhapus.`)) return;
           const dr = await fetch(`/Libraries/${l.id}`, { method: "DELETE", headers: authHeaders() });
           const d = await dr.json();
-          $("lib-msg").textContent = dr.ok
-            ? `Library "${d.name}" dihapus (${d.removed_items} item dilepas). Silakan tambah folder baru.`
-            : (d.message || "Gagal menghapus library");
+          $("lib-msg").textContent = dr.ok ? `Library "${d.name}" dihapus (${d.removed_items} item dilepas).` : (d.message || "Gagal");
           loadLibs();
         };
-        li.appendChild(b);
-        li.appendChild(del);
         $("lib-list").appendChild(li);
       }
     }
+
+    async function loadUsers() {
+      const r = await fetch("/Users", { headers: authHeaders() });
+      if (!r.ok) return;
+      const users = await r.json();
+      $("usr-count-badge").textContent = `${users.length} Pengguna`;
+      const tbody = $("usr-tbody");
+      tbody.innerHTML = "";
+      for (const u of users) {
+        const isSelf = currentUser && u.id === currentUser.id;
+        const created = new Date(u.created_at).toLocaleDateString("id-ID");
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <th>${esc(u.username)} ${isSelf ? `<span class="pill ok">Anda</span>` : ""}</th>
+          <td data-label="Role"><span class="pill ${u.is_admin ? "" : "muted"}">${u.is_admin ? "Admin" : "User"}</span></td>
+          <td data-label="Terdaftar">${esc(created)}</td>
+          <td data-label="Aksi">
+            <div class="row">
+              <button type="button" class="btn btn-sec btn-sm" data-role>${u.is_admin ? "Jadikan User" : "Jadikan Admin"}</button>
+              <button type="button" class="btn btn-sec btn-sm" data-pass>Reset Password</button>
+              ${!isSelf ? `<button type="button" class="btn btn-danger btn-sm" data-del>Hapus</button>` : ""}
+            </div>
+          </td>
+        `;
+        tr.querySelector("[data-role]").onclick = async () => {
+          const ur = await fetch(`/Users/${encodeURIComponent(u.id)}`, {
+            method: "PUT",
+            headers: authHeaders(true),
+            body: JSON.stringify({ is_admin: !u.is_admin })
+          });
+          const d = await ur.json();
+          $("usr-msg").textContent = ur.ok ? `Role ${d.username} diubah menjadi ${d.is_admin ? "Admin" : "User"}.` : (d.message || "Gagal");
+          loadUsers();
+        };
+        tr.querySelector("[data-pass]").onclick = async () => {
+          const pw = prompt(`Masukkan password baru untuk "${u.username}" (min. 4 karakter):`);
+          if (!pw) return;
+          const ur = await fetch(`/Users/${encodeURIComponent(u.id)}`, {
+            method: "PUT",
+            headers: authHeaders(true),
+            body: JSON.stringify({ password: pw })
+          });
+          const d = await ur.json();
+          $("usr-msg").textContent = ur.ok ? `Password untuk ${u.username} berhasil direset.` : (d.message || "Gagal");
+        };
+        const delBtn = tr.querySelector("[data-del]");
+        if (delBtn) {
+          delBtn.onclick = async () => {
+            if (!confirm(`Hapus pengguna "${u.username}"? Riwayat tontonan akun ini juga akan dihapus.`)) return;
+            const dr = await fetch(`/Users/${encodeURIComponent(u.id)}`, { method: "DELETE", headers: authHeaders() });
+            const d = await dr.json();
+            $("usr-msg").textContent = dr.ok ? `Pengguna "${u.username}" dihapus.` : (d.message || "Gagal");
+            loadUsers();
+          };
+        }
+        tbody.appendChild(tr);
+      }
+    }
+
+    $("usr-create-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("usr-msg").textContent = "Membuat akun...";
+      const r = await fetch("/Users", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({
+          username: $("usr-new-name").value.trim(),
+          password: $("usr-new-pass").value,
+          is_admin: $("usr-new-role").value === "admin"
+        })
+      });
+      const d = await r.json();
+      $("usr-msg").textContent = r.ok ? `Pengguna "${d.username}" berhasil ditambahkan.` : (d.message || "Gagal");
+      if (r.ok) {
+        $("usr-create-form").reset();
+        loadUsers();
+      }
+    };
+
+    async function loadTmdb() {
+      const r = await fetch("/Integrations/Tmdb", { headers: authHeaders() });
+      if (!r.ok) return;
+      const st = await r.json();
+      const b = $("tmdb-badge");
+      if (st.configured) {
+        b.textContent = `Aktif (${st.language} · ${st.key_preview || "OK"})`;
+        b.className = "pill ok";
+        $("tmdb-lang").value = st.language || "id-ID";
+      } else {
+        b.textContent = "Belum diset";
+        b.className = "pill";
+      }
+    }
+
+    $("tmdb-form").onsubmit = async (e) => {
+      e.preventDefault();
+      $("tmdb-msg").textContent = "Memverifikasi TMDB API Key...";
+      const r = await fetch("/Integrations/Tmdb", {
+        method: "POST",
+        headers: authHeaders(true),
+        body: JSON.stringify({ api_key: $("tmdb-key").value.trim(), language: $("tmdb-lang").value, verify: true })
+      });
+      const d = await r.json();
+      $("tmdb-msg").textContent = r.ok ? `TMDB aktif (${d.language})!` : (d.message || "Gagal");
+      if (r.ok) { $("tmdb-key").value = ""; loadTmdb(); }
+    };
+
+    $("tmdb-del").onclick = async () => {
+      await fetch("/Integrations/Tmdb", { method: "DELETE", headers: authHeaders() });
+      $("tmdb-msg").textContent = "TMDB API Key dihapus.";
+      loadTmdb();
+    };
 
     $("auth-form").onsubmit = (e) => { e.preventDefault(); doAuth("/Users/AuthenticateByName"); };
     $("btn-reg").onclick = () => doAuth("/Users/Register");
@@ -365,12 +809,12 @@
       });
       const d = await r.json();
       if (!r.ok) { $("lib-msg").textContent = d.message || "Gagal menambah library"; return; }
-      $("lib-msg").textContent = `Library "${d.name}" dibuat (${d.path}). Memindai media...`;
+      $("lib-msg").textContent = `Library "${d.name}" dibuat. Memindai media...`;
       const sr = await fetch(`/Libraries/${d.id}/Scan`, { method: "POST", headers: authHeaders() });
       const rep = await sr.json();
       $("lib-msg").textContent = sr.ok
-        ? `Siap! ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} series, ${rep.subtitles_indexed} subtitle.`
-        : (rep.message || "Library tersimpan, namun scan gagal — cek kredensial Google Drive.");
+        ? `Siap! ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} serial.`
+        : (rep.message || "Scan gagal.");
       $("lib-form").reset();
       loadLibs();
     };

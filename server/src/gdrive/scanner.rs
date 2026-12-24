@@ -713,6 +713,32 @@ pub async fn scan_gdrive_library(
                 (None, None, None, None, None)
             };
 
+        // Download sidecar `.nfo` once so we can extract both `<streamdetails>` codecs and `<plot>` overview.
+        let sidecar_nfo_xml = if let Some(nfo_id) = &cand.sidecar_nfo_id {
+            gdrive
+                .download_text_file(nfo_id, MAX_DRIVE_NFO_BYTES)
+                .await
+                .ok()
+        } else {
+            None
+        };
+
+        let inferred = crate::media::probe::infer_media_specs(
+            &cand.file.name,
+            &cand.container,
+            sidecar_nfo_xml.as_deref(),
+            cand.size_bytes,
+            width,
+            height,
+            duration_secs,
+        );
+        let width = width.or(inferred.width);
+        let height = height.or(inferred.height);
+        let duration_secs = duration_secs.or(inferred.duration_secs);
+        let video_codec = inferred.video_codec;
+        let audio_codec = inferred.audio_codec;
+        let bitrate = inferred.bitrate;
+
         let existing = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
             "SELECT id, poster_path, overview FROM media_items WHERE file_path = ?",
         )
@@ -736,6 +762,9 @@ pub async fn scan_gdrive_library(
                         duration_secs = COALESCE(?, duration_secs),
                         width = COALESCE(?, width),
                         height = COALESCE(?, height),
+                        video_codec = COALESCE(?, video_codec),
+                        audio_codec = COALESCE(?, audio_codec),
+                        bitrate = COALESCE(?, bitrate),
                         updated_at = ?,
                         series_id = ?, series_name = ?, season_number = ?, episode_number = ?, episode_title = ?
                     WHERE id = ?
@@ -750,6 +779,9 @@ pub async fn scan_gdrive_library(
                 .bind(duration_secs)
                 .bind(width)
                 .bind(height)
+                .bind(&video_codec)
+                .bind(&audio_codec)
+                .bind(bitrate)
                 .bind(&now)
                 .bind(&series_id)
                 .bind(&series_name)
@@ -778,7 +810,7 @@ pub async fn scan_gdrive_library(
                         id, library_id, title, file_path, kind, container, size_bytes,
                         duration_secs, width, height, video_codec, audio_codec, bitrate, updated_at,
                         series_id, series_name, season_number, episode_number, episode_title
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     "#,
                 )
                 .bind(&id)
@@ -791,6 +823,9 @@ pub async fn scan_gdrive_library(
                 .bind(duration_secs)
                 .bind(width)
                 .bind(height)
+                .bind(&video_codec)
+                .bind(&audio_codec)
+                .bind(bitrate)
                 .bind(&now)
                 .bind(&series_id)
                 .bind(&series_name)
@@ -804,17 +839,9 @@ pub async fn scan_gdrive_library(
 
         // Parse sidecar `.nfo` plot/overview if item doesn't have one yet.
         let nfo_overview = if !had_overview {
-            if let Some(nfo_id) = &cand.sidecar_nfo_id {
-                gdrive
-                    .download_text_file(nfo_id, MAX_DRIVE_NFO_BYTES)
-                    .await
-                    .ok()
-                    .and_then(|xml| {
-                        extract_nfo_tag(&xml, "plot").or_else(|| extract_nfo_tag(&xml, "outline"))
-                    })
-            } else {
-                None
-            }
+            sidecar_nfo_xml.as_deref().and_then(|xml| {
+                extract_nfo_tag(xml, "plot").or_else(|| extract_nfo_tag(xml, "outline"))
+            })
         } else {
             None
         };

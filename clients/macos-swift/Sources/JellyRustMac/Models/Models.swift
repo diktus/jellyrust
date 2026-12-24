@@ -1,5 +1,20 @@
 import Foundation
 
+struct PublicSystemInfo: Codable, Sendable {
+    let id: String
+    let serverName: String
+    let version: String
+    let productName: String
+    let transcodingEnabled: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case id, version
+        case serverName = "server_name"
+        case productName = "product_name"
+        case transcodingEnabled = "transcoding_enabled"
+    }
+}
+
 struct UserDto: Codable, Identifiable, Sendable {
     let id: String
     let username: String
@@ -89,6 +104,31 @@ struct MediaItemDto: Codable, Identifiable, Hashable, Sendable {
     let overview: String?
     let hasPoster: Bool
     let posterUrl: String?
+
+    var episodeCode: String {
+        guard let s = seasonNumber, let e = episodeNumber else { return "" }
+        return String(format: "S%02dE%02d", s, e)
+    }
+
+    var displayTitle: String {
+        if let sName = seriesName, !episodeCode.isEmpty {
+            if let epTitle = episodeTitle, !epTitle.isEmpty {
+                return "\(sName) \(episodeCode) — \(epTitle)"
+            }
+            return "\(sName) \(episodeCode)"
+        }
+        return title
+    }
+
+    var hasResume: Bool {
+        playbackPositionSecs > 10 && !played
+    }
+
+    var progressRatio: Double {
+        if played { return 1.0 }
+        guard let dur = durationSecs, dur > 0, playbackPositionSecs > 0 else { return 0 }
+        return min(max(playbackPositionSecs / dur, 0.03), 1.0)
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, title, kind, container, width, height, bitrate, subtitles, played, overview
@@ -204,6 +244,13 @@ struct PlaybackProgressRequest: Codable, Sendable {
         case positionSecs = "position_secs"
         case isPaused = "is_paused"
     }
+}
+
+struct PlaybackRequest: Identifiable, Sendable {
+    let id = UUID()
+    let item: MediaItemDto
+    let resume: Bool
+    let nextQueue: [MediaItemDto]
 }
 
 enum StreamMode: String, CaseIterable, Identifiable {

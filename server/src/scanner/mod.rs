@@ -142,7 +142,39 @@ pub async fn scan_library(
             .await
             .map(|m| m.len() as i64)
             .unwrap_or(0);
-        let probe = probe_media(ffprobe_bin, &path).await;
+        let mut probe = probe_media(ffprobe_bin, &path).await;
+        if probe.video_codec.is_none() || probe.audio_codec.is_none() || probe.height.is_none() {
+            let nfo_path = path.with_extension("nfo");
+            let nfo_xml = tokio::fs::read_to_string(&nfo_path).await.ok();
+            let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let inferred = crate::media::probe::infer_media_specs(
+                file_name,
+                &container,
+                nfo_xml.as_deref(),
+                size_bytes,
+                probe.width,
+                probe.height,
+                probe.duration_secs,
+            );
+            if probe.video_codec.is_none() {
+                probe.video_codec = inferred.video_codec;
+            }
+            if probe.audio_codec.is_none() {
+                probe.audio_codec = inferred.audio_codec;
+            }
+            if probe.width.is_none() {
+                probe.width = inferred.width;
+            }
+            if probe.height.is_none() {
+                probe.height = inferred.height;
+            }
+            if probe.duration_secs.is_none() {
+                probe.duration_secs = inferred.duration_secs;
+            }
+            if probe.bitrate.is_none() {
+                probe.bitrate = inferred.bitrate;
+            }
+        }
         let now = Utc::now().to_rfc3339();
 
         // Detect TV Series / Season / Episode metadata from filename & directory hierarchy

@@ -942,6 +942,64 @@
       z-index: 4;
     }
 
+    .player-codec-panel {
+      position: absolute;
+      top: 1rem;
+      right: 1rem;
+      width: min(360px, calc(100% - 2rem));
+      background: rgba(12, 16, 24, 0.92);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      border: 1px solid rgba(0, 164, 220, 0.35);
+      border-radius: var(--radius-md);
+      padding: 1rem 1.1rem;
+      z-index: 6;
+      box-shadow: var(--shadow-overlay);
+      display: grid;
+      gap: 0.7rem;
+    }
+
+    .codec-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 0.5rem;
+    }
+
+    .codec-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.55rem 0.75rem;
+      font-size: 0.8rem;
+    }
+
+    .codec-kv {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 0.45rem 0.6rem;
+      display: grid;
+      gap: 0.15rem;
+    }
+
+    .codec-kv span {
+      font-size: 0.68rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      font-weight: 700;
+    }
+
+    .codec-kv strong {
+      font-size: 0.86rem;
+      color: var(--ink-primary);
+      word-break: break-word;
+    }
+
+    .codec-kv.accent strong { color: var(--accent-hover); }
+
     .player-footer {
       display: flex;
       flex-wrap: wrap;
@@ -955,11 +1013,60 @@
       color: var(--ink-secondary);
     }
 
-    /* ================= ADMIN DASHBOARD PANEL ================= */
+    /* ================= ADMIN DASHBOARD PANEL (Matched to Cinema Player UI) ================= */
+    .admin-hero {
+      background: linear-gradient(135deg, rgba(0, 164, 220, 0.14), rgba(18, 22, 31, 0.96) 55%), var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.4rem 1.6rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .stat-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 0.85rem;
+    }
+
+    .stat-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 0.95rem 1.1rem;
+      display: grid;
+      gap: 0.25rem;
+    }
+
+    .stat-label {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      font-weight: 700;
+    }
+
+    .stat-value {
+      font-size: 1.45rem;
+      font-weight: 800;
+      color: var(--ink-primary);
+    }
+
+    .admin-tabs {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      border-bottom: 1px solid var(--border-subtle);
+      padding-bottom: 0.75rem;
+    }
+
     .admin-grid {
       display: grid;
       gap: 1.25rem;
-      max-width: 860px;
+      max-width: 980px;
     }
 
     .panel-card {
@@ -969,10 +1076,100 @@
       padding: 1.35rem 1.5rem;
       display: grid;
       gap: 0.85rem;
+      box-shadow: var(--shadow-card);
     }
 
     .panel-card h2 { margin: 0; font-size: 1.08rem; }
     .panel-card p { margin: 0; font-size: 0.88rem; color: var(--ink-secondary); }
+
+    /* Responsive Data Table (Modern Web Guidance: container-type + sticky headers) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(480px, 70vh);
+      container-type: inline-size;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      background: #0d1118;
+    }
+
+    .data-table {
+      width: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.88rem;
+      text-align: left;
+    }
+
+    .data-table caption {
+      text-align: left;
+      padding: 0.7rem 0.9rem;
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .data-table thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background: #141a24;
+    }
+
+    .data-table th, .data-table td {
+      padding: 0.72rem 0.9rem;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: middle;
+    }
+
+    .data-table thead th {
+      font-size: 0.74rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      font-weight: 700;
+    }
+
+    .data-table tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      background: #0d1118;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+
+    @container (width < 600px) {
+      .data-table, .data-table thead, .data-table tbody, .data-table tr, .data-table th, .data-table td {
+        display: block;
+      }
+      .data-table thead { display: none; }
+      .data-table tr {
+        margin: 0.65rem;
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-sm);
+        background: var(--bg-surface);
+        overflow: hidden;
+      }
+      .data-table tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background: #18202c;
+        border-bottom: 1px solid var(--border-subtle);
+      }
+      .data-table td {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .data-table td::before {
+        content: attr(data-label);
+        font-size: 0.74rem;
+        color: var(--ink-muted);
+        font-weight: 600;
+      }
+    }
 
     .row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
 
@@ -1249,6 +1446,7 @@
           <select id="player-sub-select" class="select" style="width:auto; padding:.38rem .7rem; font-size:.82rem;" aria-label="Pilih Subtitle">
             <option value="">Subtitle: Mati</option>
           </select>
+          <button id="player-codec-toggle" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="player-codec-panel" title="Tampilkan informasi codec film (Pintasan: I)">ℹ Info Codec</button>
           <button id="player-next-ep" class="btn btn-primary btn-sm" hidden>Episode Berikutnya →</button>
           <button id="player-copy-url" class="btn btn-secondary btn-sm" title="Salin link stream untuk VLC / MX Player">Salin Link VLC</button>
         </div>
@@ -1256,6 +1454,13 @@
 
       <div class="player-stage">
         <video id="video-el" class="player-video" controls playsinline preload="metadata" crossorigin="anonymous"></video>
+        <aside id="player-codec-panel" class="player-codec-panel" hidden aria-label="Informasi Codec Film">
+          <div class="codec-panel-head">
+            <strong style="font-size:.9rem;">ℹ Info Codec &amp; Stream</strong>
+            <button id="player-codec-close" class="btn btn-ghost btn-sm" style="padding:.2rem .5rem;" aria-label="Tutup info codec">✕</button>
+          </div>
+          <div id="player-codec-grid" class="codec-grid"></div>
+        </aside>
         <div id="player-error" class="player-error" hidden>
           <div>
             <strong style="color:var(--danger);">Browser tidak mendukung codec video/audio ini secara langsung.</strong>
@@ -1269,7 +1474,7 @@
 
       <div class="player-footer">
         <span id="player-tech">Direct Play</span>
-        <span>Pintasan: <code>Spasi</code> Play/Pause · <code>←/→</code> ±10 dtk · <code>F</code> Layar Penuh · <code>Esc</code> Tutup</span>
+        <span>Pintasan: <code>Spasi</code> Play/Pause · <code>←/→</code> ±10 dtk · <code>I</code> Info Codec · <code>F</code> Layar Penuh · <code>Esc</code> Tutup</span>
       </div>
     </div>
   </dialog>
@@ -1365,6 +1570,7 @@
       shows: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg>`,
       folder: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
       admin: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      users: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
       play: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`,
     };
 
@@ -1408,6 +1614,24 @@
       let v = b, idx = 0;
       while (v >= 1024 && idx < units.length - 1) { v /= 1024; idx++; }
       return `${v.toFixed(v >= 10 || idx < 2 ? 0 : 1)} ${units[idx]}`;
+    }
+
+    function fmtBitrate(bps) {
+      if (!bps || bps <= 0) return "";
+      if (bps >= 1_000_000) return `${(bps / 1_000_000).toFixed(1)} Mbps`;
+      return `${Math.round(bps / 1000)} kbps`;
+    }
+
+    function fmtCodecLabel(raw) {
+      if (!raw) return "";
+      const s = String(raw).trim();
+      const l = s.toLowerCase();
+      if (l === "hevc" || l.startsWith("hevc ")) return s.replace(/^hevc/i, "HEVC (H.265)");
+      if (l === "h264" || l.startsWith("h264 ")) return s.replace(/^h264/i, "H.264 (AVC)");
+      if (l === "av1" || l.startsWith("av1 ")) return s.replace(/^av1/i, "AV1");
+      if (l === "eac3" || l.startsWith("eac3 ")) return s.replace(/^eac3/i, "EAC3 (DD+)");
+      if (l === "ac3" || l.startsWith("ac3 ")) return s.replace(/^ac3/i, "AC3 (Dolby)");
+      return s.toUpperCase();
     }
 
     function fmtRes(w, h) {
@@ -1582,8 +1806,13 @@
           <div class="nav-group-label">Administrasi</div>
           <ul class="nav-list">
             <li>
-              <button class="nav-item" data-nav="admin" ${cur.type === "admin" ? 'aria-current="page"' : ""}>
+              <button class="nav-item" data-nav="admin" ${cur.type === "admin" && cur.tab !== "users" ? 'aria-current="page"' : ""}>
                 ${ICONS.admin}<span>Dashboard &amp; GDrive</span>
+              </button>
+            </li>
+            <li>
+              <button class="nav-item" data-nav="users" ${(cur.type === "users" || (cur.type === "admin" && cur.tab === "users")) ? 'aria-current="page"' : ""}>
+                ${ICONS.users}<span>Kelola Pengguna</span>
               </button>
             </li>
           </ul>
@@ -1599,7 +1828,8 @@
             if (nav === "home") navigate({ type: "home" });
             else if (nav === "shows") navigate({ type: "shows" });
             else if (nav === "library") navigate({ type: "library", libraryId: btn.dataset.id });
-            else if (nav === "admin") navigate({ type: "admin" });
+            else if (nav === "admin") navigate({ type: "admin", tab: "libraries" });
+            else if (nav === "users") navigate({ type: "admin", tab: "users" });
           };
         });
       }
@@ -1610,7 +1840,7 @@
       const pct = progressPct(item);
       const res = fmtRes(item.width, item.height);
       const dur = fmtDuration(item.duration_secs);
-      const subParts = [episodeCode(item), res, dur, (item.container || "").toUpperCase()].filter(Boolean);
+      const subParts = [episodeCode(item), res, item.video_codec ? item.video_codec.toUpperCase() : "", dur, (item.container || "").toUpperCase()].filter(Boolean);
       const badge = item.played
         ? `<span class="card-badge-top watched">✓ Selesai</span>`
         : (res ? `<span class="card-badge-top">${esc(res)}</span>` : "");
@@ -1698,7 +1928,8 @@
         else if (view.type === "show-detail") await renderShowDetail(stage, view.seriesId);
         else if (view.type === "item-detail") await renderItemDetail(stage, view.itemId);
         else if (view.type === "search") await renderSearchView(stage, view.query);
-        else if (view.type === "admin") await renderAdminView(stage);
+        else if (view.type === "admin") await renderAdminView(stage, view.tab || "libraries");
+        else if (view.type === "users") await renderAdminView(stage, "users");
       } catch (err) {
         if (err.message !== "Unauthorized") {
           stage.innerHTML = `<div class="empty-state"><strong>Gagal memuat halaman</strong><span>${esc(err.message)}</span></div>`;
@@ -2170,49 +2401,51 @@
       }
     }
 
-    /* ================= ADMIN DASHBOARD (GDrive & Libraries) ================= */
-    async function renderAdminView(stage) {
+    /* ================= ADMIN CONSOLE (Cinema-Matched + Manage Users) ================= */
+    async function renderAdminView(stage, initialTab = "libraries") {
       stage.innerHTML = `
-        <div class="section-head">
-          <h1 class="section-title" style="font-size:1.5rem;">Dashboard Admin &amp; Google Drive</h1>
-          <a href="/admin" class="btn btn-secondary btn-sm">Buka Halaman Setup Ringan</a>
+        <section class="admin-hero">
+          <div style="display:grid; gap:.35rem;">
+            <span class="hero-eyebrow" style="margin:0;">Administrasi Server</span>
+            <h1 class="section-title" style="font-size:1.55rem;">Dashboard Admin JellyRust</h1>
+            <p style="margin:0; font-size:.86rem; color:var(--ink-secondary);">
+              ${esc(state.info?.server_name || "JellyRust STB")} v${esc(state.info?.version || "0.1.0")} · ${state.info?.transcoding_enabled ? "Direct Play + Transcode" : "Direct Play Only (1GB RAM STB)"}
+            </p>
+          </div>
+          <div class="row">
+            <button id="adm-back-home" class="btn btn-secondary btn-sm">← Kembali ke Beranda</button>
+            <a href="/admin" class="btn btn-ghost btn-sm">Konsol Standalone (/admin)</a>
+          </div>
+        </section>
+
+        <section class="stat-strip">
+          <div class="stat-card">
+            <span class="stat-label">Perpustakaan</span>
+            <span class="stat-value">${state.libraries.length}</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Film &amp; Episode</span>
+            <span class="stat-value">${state.items.length}</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Serial TV</span>
+            <span class="stat-value">${state.shows.length}</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Pengguna Terdaftar</span>
+            <span class="stat-value" id="adm-stat-users">...</span>
+          </div>
+        </section>
+
+        <div class="admin-tabs" role="tablist" aria-label="Menu Administrasi">
+          <button type="button" class="season-tab" role="tab" data-adm-tab="libraries" aria-selected="${initialTab === "libraries"}">Perpustakaan</button>
+          <button type="button" class="season-tab" role="tab" data-adm-tab="gdrive" aria-selected="${initialTab === "gdrive"}">Google Drive Native</button>
+          <button type="button" class="season-tab" role="tab" data-adm-tab="users" aria-selected="${initialTab === "users"}">Kelola Pengguna</button>
+          <button type="button" class="season-tab" role="tab" data-adm-tab="tmdb" aria-selected="${initialTab === "tmdb"}">TMDB &amp; .nfo</button>
         </div>
+
         <div class="admin-grid">
-          <section class="panel-card">
-            <div class="row" style="justify-content:space-between;">
-              <h2>Status Google Drive Native</h2>
-              <span id="adm-gd-badge" class="pill">Memeriksa...</span>
-            </div>
-            <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (tanpa rclone, 0 cache disk).</p>
-            <div class="row">
-              <button id="adm-gd-verify" class="btn btn-secondary btn-sm">Tes Koneksi</button>
-              <button id="adm-gd-root" class="btn btn-secondary btn-sm">Muat Folder Root Drive</button>
-              <a href="/admin" class="btn btn-ghost btn-sm">Ubah Kredensial OAuth / Service Account →</a>
-            </div>
-            <ul id="adm-gd-folders" class="item-list" hidden></ul>
-          </section>
-
-          <section class="panel-card">
-            <div class="row" style="justify-content:space-between;">
-              <h2>The Movie Database (TMDB) — Metadata &amp; .nfo</h2>
-              <span id="adm-tmdb-badge" class="pill">Memeriksa...</span>
-            </div>
-            <p>Hubungkan API Key gratis dari <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a> (mendukung API Key v3 maupun Read Access Token v4) untuk mencocokkan film Indonesia/internasional, mengunduh poster HD ke cache STB, dan membuat file <code>.nfo</code>.</p>
-            <form id="adm-tmdb-form" style="display:grid; gap:.65rem;">
-              <input id="adm-tmdb-key" class="input" type="password" placeholder="Tempel TMDB API Key (v3) atau Read Access Token (v4)" required />
-              <div class="row">
-                <select id="adm-tmdb-lang" class="select" style="flex:1;">
-                  <option value="id-ID">Bahasa Indonesia (id-ID, fallback en-US)</option>
-                  <option value="en-US">English (en-US)</option>
-                </select>
-                <button type="submit" class="btn btn-primary btn-sm">Simpan &amp; Verifikasi TMDB</button>
-                <button type="button" id="adm-tmdb-del" class="btn btn-danger btn-sm">Hapus Key</button>
-              </div>
-              <div id="adm-tmdb-msg" class="status-text"></div>
-            </form>
-          </section>
-
-          <section class="panel-card">
+          <section class="panel-card" id="adm-pane-libraries" ${initialTab !== "libraries" ? "hidden" : ""}>
             <h2>Kelola Perpustakaan (Movies &amp; Serial TV)</h2>
             <p>Masukkan folder lokal STB (<code>/mnt/hdd/Movies</code>), <code>gdrive://&lt;folder_id&gt;</code>, atau langsung tempel URL folder Google Drive.</p>
             <form id="adm-lib-form" style="display:grid; gap:.65rem;">
@@ -2231,8 +2464,122 @@
             </form>
             <ul id="adm-lib-list" class="item-list"></ul>
           </section>
+
+          <section class="panel-card" id="adm-pane-gdrive" ${initialTab !== "gdrive" ? "hidden" : ""}>
+            <div class="row" style="justify-content:space-between;">
+              <h2>Status Google Drive Native (Tanpa rclone)</h2>
+              <span id="adm-gd-badge" class="pill">Memeriksa...</span>
+            </div>
+            <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (0 cache disk, hemat RAM 1GB STB).</p>
+            <div class="row">
+              <button id="adm-gd-verify" class="btn btn-secondary btn-sm">Tes Koneksi</button>
+              <button id="adm-gd-root" class="btn btn-secondary btn-sm">Jelajahi Folder Drive</button>
+              <button id="adm-gd-disconnect" class="btn btn-danger btn-sm">Putuskan</button>
+            </div>
+            <details style="margin-top:.2rem;">
+              <summary style="cursor:pointer; font-size:.86rem; font-weight:600; color:var(--accent-hover);">Ubah Kredensial OAuth2 / Service Account</summary>
+              <div style="display:grid; gap:.75rem; margin-top:.75rem;">
+                <select id="adm-gd-mode" class="select" aria-label="Mode Autentikasi Google Drive">
+                  <option value="oauth2">OAuth2 (Google Drive Pribadi)</option>
+                  <option value="service_account">Service Account JSON (Shared Drive / Folder Shared)</option>
+                </select>
+                <form id="adm-gd-oauth" style="display:grid; gap:.6rem;">
+                  <input id="adm-gd-cid" class="input" placeholder="Google OAuth Client ID (*.apps.googleusercontent.com)" />
+                  <input id="adm-gd-csec" class="input" type="password" placeholder="Google OAuth Client Secret" />
+                  <div class="row">
+                    <button type="button" id="adm-gd-authurl" class="btn btn-secondary btn-sm">1) Buat Link Otorisasi Google</button>
+                    <span id="adm-gd-authlink" style="font-size:.82rem;"></span>
+                  </div>
+                  <input id="adm-gd-code" class="input" placeholder="Tempel Authorization Code (?code=...) atau kosongkan jika pakai Refresh Token" />
+                  <input id="adm-gd-rtok" class="input" type="password" placeholder="Atau langsung tempel Refresh Token (1//...)" />
+                  <div class="row">
+                    <button type="button" id="adm-gd-exchange" class="btn btn-secondary btn-sm">Tukar Auth Code → Simpan</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Simpan Refresh Token &amp; Verifikasi</button>
+                  </div>
+                </form>
+                <form id="adm-gd-sa" hidden style="display:grid; gap:.6rem;">
+                  <textarea id="adm-gd-sa-json" class="textarea" placeholder='Tempel seluruh isi Service Account JSON ({"type":"service_account",...})'></textarea>
+                  <button type="submit" class="btn btn-primary btn-sm">Simpan Service Account &amp; Verifikasi</button>
+                </form>
+              </div>
+            </details>
+            <div id="adm-gd-msg" class="status-text"></div>
+            <ul id="adm-gd-folders" class="item-list" hidden></ul>
+          </section>
+
+          <section class="panel-card" id="adm-pane-users" ${initialTab !== "users" ? "hidden" : ""}>
+            <div class="row" style="justify-content:space-between;">
+              <h2>Kelola Pengguna</h2>
+              <span id="adm-usr-badge" class="pill accent">Memuat...</span>
+            </div>
+            <p>Buat akun baru untuk anggota keluarga/perangkat lain, atur hak akses Administrator/Pengguna, reset password, atau hapus akun.</p>
+            <form id="adm-usr-form" style="display:grid; gap:.65rem;">
+              <div class="row">
+                <input id="adm-usr-name" class="input" style="flex:1; min-width:160px;" placeholder="Username baru (min. 2 huruf)" required />
+                <input id="adm-usr-pass" class="input" type="password" style="flex:1; min-width:160px;" placeholder="Password (min. 4 karakter)" required />
+                <select id="adm-usr-role" class="select" style="width:170px;">
+                  <option value="user">Pengguna Biasa</option>
+                  <option value="admin">Administrator</option>
+                </select>
+                <button type="submit" class="btn btn-primary">+ Tambah User</button>
+              </div>
+              <div id="adm-usr-msg" class="status-text"></div>
+            </form>
+            <div tabindex="0" role="region" aria-labelledby="adm-usr-caption" class="table-wrapper">
+              <table class="data-table">
+                <caption id="adm-usr-caption">Daftar pengguna terdaftar di server JellyRust</caption>
+                <thead>
+                  <tr>
+                    <th>Username</th>
+                    <th>Role</th>
+                    <th>Terdaftar</th>
+                    <th>Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="adm-usr-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="panel-card" id="adm-pane-tmdb" ${initialTab !== "tmdb" ? "hidden" : ""}>
+            <div class="row" style="justify-content:space-between;">
+              <h2>The Movie Database (TMDB) — Metadata &amp; .nfo</h2>
+              <span id="adm-tmdb-badge" class="pill">Memeriksa...</span>
+            </div>
+            <p>Hubungkan API Key gratis dari <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a> (mendukung API Key v3 maupun Read Access Token v4) untuk mencocokkan film Indonesia/internasional, mengunduh poster HD ke cache STB, dan membuat file <code>.nfo</code>.</p>
+            <form id="adm-tmdb-form" style="display:grid; gap:.65rem;">
+              <input id="adm-tmdb-key" class="input" type="password" placeholder="Tempel TMDB API Key (v3) atau Read Access Token (v4)" required />
+              <div class="row">
+                <select id="adm-tmdb-lang" class="select" style="flex:1;">
+                  <option value="id-ID">Bahasa Indonesia (id-ID, fallback en-US)</option>
+                  <option value="en-US">English (en-US)</option>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm">Simpan &amp; Verifikasi TMDB</button>
+                <button type="button" id="adm-tmdb-del" class="btn btn-danger btn-sm">Hapus Key</button>
+              </div>
+              <div id="adm-tmdb-msg" class="status-text"></div>
+            </form>
+          </section>
         </div>
       `;
+
+      $("adm-back-home").onclick = () => navigate({ type: "home" });
+
+      const switchAdminTab = (tab) => {
+        state.view = { type: "admin", tab };
+        renderNavigation();
+        stage.querySelectorAll("[data-adm-tab]").forEach((b) => {
+          b.setAttribute("aria-selected", String(b.dataset.admTab === tab));
+        });
+        ["libraries", "gdrive", "users", "tmdb"].forEach((t) => {
+          const pane = $(`adm-pane-${t}`);
+          if (pane) pane.hidden = t !== tab;
+        });
+      };
+
+      stage.querySelectorAll("[data-adm-tab]").forEach((btn) => {
+        btn.onclick = () => switchAdminTab(btn.dataset.admTab);
+      });
 
       const loadGd = async (verify = false) => {
         try {
@@ -2266,12 +2613,85 @@
               $("adm-lname").value = f.name;
               $("adm-lpath").value = f.gdrive_uri;
               $("adm-lib-msg").textContent = `Folder "${f.name}" dipilih — klik Tambah & Scan.`;
+              switchAdminTab("libraries");
             };
             ul.appendChild(li);
           });
         } catch (e) {
           ul.innerHTML = `<li>Gagal: ${esc(e.message)}</li>`;
         }
+      };
+
+      $("adm-gd-mode").onchange = () => {
+        const isSa = $("adm-gd-mode").value === "service_account";
+        $("adm-gd-oauth").hidden = isSa;
+        $("adm-gd-sa").hidden = !isSa;
+      };
+      $("adm-gd-authurl").onclick = async () => {
+        const cid = $("adm-gd-cid").value.trim();
+        if (!cid) { $("adm-gd-msg").textContent = "Isi Google OAuth Client ID dulu."; return; }
+        try {
+          const d = await api("/Integrations/GoogleDrive/AuthUrl", {
+            method: "POST",
+            body: JSON.stringify({ client_id: cid, redirect_uri: "http://localhost" }),
+          });
+          $("adm-gd-authlink").innerHTML = `<a href="${esc(d.auth_url)}" target="_blank" rel="noopener">Login Google → salin parameter code=...</a>`;
+        } catch (e) { $("adm-gd-msg").textContent = e.message; }
+      };
+      $("adm-gd-exchange").onclick = async () => {
+        $("adm-gd-msg").textContent = "Menukar authorization code...";
+        try {
+          const d = await api("/Integrations/GoogleDrive/ExchangeCode", {
+            method: "POST",
+            body: JSON.stringify({
+              client_id: $("adm-gd-cid").value,
+              client_secret: $("adm-gd-csec").value,
+              code: $("adm-gd-code").value,
+              redirect_uri: "http://localhost",
+            }),
+          });
+          $("adm-gd-msg").textContent = `Google Drive terhubung (${d.account_email || "OAuth2"})!`;
+          loadGd(false);
+        } catch (e) { $("adm-gd-msg").textContent = e.message; }
+      };
+      $("adm-gd-oauth").onsubmit = async (e) => {
+        e.preventDefault();
+        $("adm-gd-msg").textContent = "Menyimpan & memverifikasi OAuth2...";
+        try {
+          const d = await api("/Integrations/GoogleDrive", {
+            method: "POST",
+            body: JSON.stringify({
+              mode: "oauth2",
+              client_id: $("adm-gd-cid").value,
+              client_secret: $("adm-gd-csec").value,
+              refresh_token: $("adm-gd-rtok").value,
+              verify: true,
+            }),
+          });
+          $("adm-gd-msg").textContent = `Terhubung ke Google Drive (${d.account_email || "OAuth2"})!`;
+          loadGd(false);
+        } catch (err) { $("adm-gd-msg").textContent = err.message; }
+      };
+      $("adm-gd-sa").onsubmit = async (e) => {
+        e.preventDefault();
+        $("adm-gd-msg").textContent = "Menyimpan Service Account...";
+        try {
+          const d = await api("/Integrations/GoogleDrive", {
+            method: "POST",
+            body: JSON.stringify({
+              mode: "service_account",
+              service_account_json: $("adm-gd-sa-json").value,
+              verify: true,
+            }),
+          });
+          $("adm-gd-msg").textContent = `Service Account aktif (${d.account_email || ""})!`;
+          loadGd(false);
+        } catch (err) { $("adm-gd-msg").textContent = err.message; }
+      };
+      $("adm-gd-disconnect").onclick = async () => {
+        await api("/Integrations/GoogleDrive", { method: "DELETE" });
+        $("adm-gd-msg").textContent = "Koneksi Google Drive diputus.";
+        loadGd(false);
       };
 
       const paintLibs = () => {
@@ -2304,6 +2724,100 @@
           });
           ul.appendChild(li);
         });
+      };
+
+      const loadUsers = async () => {
+        try {
+          const users = await api("/Users");
+          $("adm-stat-users").textContent = String(users.length);
+          $("adm-usr-badge").textContent = `${users.length} Pengguna`;
+          const tbody = $("adm-usr-tbody");
+          tbody.innerHTML = "";
+          users.forEach((u) => {
+            const isSelf = state.user && u.id === state.user.id;
+            const created = new Date(u.created_at).toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
+            const tr = document.createElement("tr");
+            tr.innerHTML = `
+              <th>
+                <div class="row" style="gap:.45rem;">
+                  <span class="user-avatar" style="width:24px;height:24px;font-size:.72rem;">${esc((u.username || "?").slice(0, 1).toUpperCase())}</span>
+                  <span>${esc(u.username)}</span>
+                  ${isSelf ? `<span class="pill ok">Anda</span>` : ""}
+                </div>
+              </th>
+              <td data-label="Role"><span class="pill ${u.is_admin ? "accent" : ""}">${u.is_admin ? "Admin" : "User"}</span></td>
+              <td data-label="Terdaftar">${esc(created)}</td>
+              <td data-label="Aksi">
+                <div class="row" style="gap:.4rem;">
+                  <button type="button" class="btn btn-secondary btn-sm" data-role>${u.is_admin ? "Jadikan User" : "Jadikan Admin"}</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-reset>Reset Sandi</button>
+                  ${!isSelf ? `<button type="button" class="btn btn-danger btn-sm" data-del>Hapus</button>` : ""}
+                </div>
+              </td>
+            `;
+            tr.querySelector("[data-role]").onclick = async () => {
+              try {
+                const updated = await api(`/Users/${encodeURIComponent(u.id)}`, {
+                  method: "PUT",
+                  body: JSON.stringify({ is_admin: !u.is_admin }),
+                });
+                $("adm-usr-msg").textContent = `Role "${updated.username}" diubah menjadi ${updated.is_admin ? "Admin" : "User"}.`;
+                showToast(`Role ${updated.username} diperbarui.`);
+                loadUsers();
+              } catch (e) { $("adm-usr-msg").textContent = `Gagal: ${e.message}`; }
+            };
+            tr.querySelector("[data-reset]").onclick = async () => {
+              const pw = window.prompt(`Masukkan password baru untuk "${u.username}" (min. 4 karakter):`);
+              if (!pw) return;
+              try {
+                await api(`/Users/${encodeURIComponent(u.id)}`, {
+                  method: "PUT",
+                  body: JSON.stringify({ password: pw }),
+                });
+                $("adm-usr-msg").textContent = `Password untuk "${u.username}" berhasil direset.`;
+                showToast(`Password ${u.username} direset.`);
+              } catch (e) { $("adm-usr-msg").textContent = `Gagal: ${e.message}`; }
+            };
+            const del = tr.querySelector("[data-del]");
+            if (del) {
+              del.onclick = async () => {
+                if (!window.confirm(`Hapus pengguna "${u.username}"?\nRiwayat tontonan dan API key milik pengguna ini juga akan dihapus.`)) return;
+                try {
+                  await api(`/Users/${encodeURIComponent(u.id)}`, { method: "DELETE" });
+                  $("adm-usr-msg").textContent = `Pengguna "${u.username}" dihapus.`;
+                  showToast(`Pengguna ${u.username} dihapus.`);
+                  loadUsers();
+                } catch (e) { $("adm-usr-msg").textContent = `Gagal: ${e.message}`; }
+              };
+            }
+            tbody.appendChild(tr);
+          });
+        } catch (e) {
+          $("adm-stat-users").textContent = "—";
+          $("adm-usr-badge").textContent = "Gagal memuat";
+          $("adm-usr-msg").textContent = e.message;
+        }
+      };
+
+      $("adm-usr-form").onsubmit = async (e) => {
+        e.preventDefault();
+        $("adm-usr-msg").textContent = "Menambahkan pengguna...";
+        try {
+          const created = await api("/Users", {
+            method: "POST",
+            body: JSON.stringify({
+              username: $("adm-usr-name").value.trim(),
+              password: $("adm-usr-pass").value,
+              is_admin: $("adm-usr-role").value === "admin",
+            }),
+          });
+          $("adm-usr-form").reset();
+          $("adm-usr-msg").textContent = `Pengguna "${created.username}" (${created.is_admin ? "Admin" : "User"}) berhasil dibuat!`;
+          showToast(`User "${created.username}" ditambahkan.`);
+          loadUsers();
+        } catch (err) {
+          $("adm-usr-msg").textContent = `Gagal: ${err.message}`;
+        }
       };
 
       $("adm-gd-verify").onclick = () => loadGd(true);
@@ -2375,6 +2889,7 @@
 
       loadGd(false);
       loadTmdb();
+      loadUsers();
       paintLibs();
     }
 
@@ -2606,6 +3121,52 @@
       } catch { /* ignore transient progress errors */ }
     }
 
+    function renderPlayerCodecInfo(item) {
+      if (!item) return;
+      const liveW = videoEl.videoWidth || item.width || 0;
+      const liveH = videoEl.videoHeight || item.height || 0;
+      const resTag = fmtRes(liveW, liveH);
+      const resText = liveW && liveH ? `${liveW}×${liveH}${resTag ? ` (${resTag})` : ""}` : (resTag || "Otomatis");
+      const durSecs = (Number.isFinite(videoEl.duration) && videoEl.duration > 0) ? videoEl.duration : item.duration_secs;
+      const estBitrate = item.bitrate || (item.size_bytes && durSecs > 1 ? Math.round((item.size_bytes * 8) / durSecs) : 0);
+      const vCodec = fmtCodecLabel(item.video_codec) || "Auto / Native";
+      const aCodec = fmtCodecLabel(item.audio_codec) || "Auto / Native";
+      const container = (item.container || "VIDEO").toUpperCase();
+      const subsCount = (item.subtitles || []).length;
+
+      const techSummary = [
+        resTag || (liveW && liveH ? `${liveW}×${liveH}` : ""),
+        item.video_codec ? fmtCodecLabel(item.video_codec) : "",
+        item.audio_codec ? fmtCodecLabel(item.audio_codec) : "",
+        container,
+        fmtBitrate(estBitrate),
+        "Direct Play (HTTP 206)",
+      ].filter(Boolean).join(" · ");
+      $("player-sub").textContent = techSummary;
+      $("player-tech").textContent = techSummary;
+
+      $("player-codec-grid").innerHTML = `
+        <div class="codec-kv accent"><span>Video Codec</span><strong>${esc(vCodec)}</strong></div>
+        <div class="codec-kv accent"><span>Audio Codec</span><strong>${esc(aCodec)}</strong></div>
+        <div class="codec-kv"><span>Resolusi</span><strong>${esc(resText)}</strong></div>
+        <div class="codec-kv"><span>Container</span><strong>${esc(container)}</strong></div>
+        <div class="codec-kv"><span>Bitrate</span><strong>${esc(fmtBitrate(estBitrate) || "—")}</strong></div>
+        <div class="codec-kv"><span>Ukuran File</span><strong>${esc(fmtBytes(item.size_bytes) || "—")}</strong></div>
+        <div class="codec-kv"><span>Durasi</span><strong>${esc(fmtDuration(durSecs) || "—")}</strong></div>
+        <div class="codec-kv"><span>Subtitle</span><strong>${subsCount > 0 ? `${subsCount} Track (VTT)` : "Tidak ada"}</strong></div>
+        <div class="codec-kv" style="grid-column:1/-1;"><span>Mode Pemutaran</span><strong>Direct Play · HTTP 206 Range (0 Transcoding)</strong></div>
+      `;
+    }
+
+    function toggleCodecPanel(forceState) {
+      const panel = $("player-codec-panel");
+      const btn = $("player-codec-toggle");
+      const nextHidden = typeof forceState === "boolean" ? !forceState : !panel.hidden;
+      panel.hidden = nextHidden;
+      btn.setAttribute("aria-expanded", String(!nextHidden));
+      if (!nextHidden && state.currentPlay) renderPlayerCodecInfo(state.currentPlay);
+    }
+
     async function startPlayback(item, resume = true, queue = []) {
       // Fetch fresh item details (ensuring subtitles & latest resume position are present)
       let fresh = item;
@@ -2615,16 +3176,9 @@
       state.playQueue = queue || [];
 
       $("player-title").textContent = displayTitle(fresh);
-      const tech = [
-        fmtRes(fresh.width, fresh.height),
-        (fresh.container || "").toUpperCase(),
-        fresh.video_codec ? fresh.video_codec.toUpperCase() : "",
-        fresh.audio_codec ? fresh.audio_codec.toUpperCase() : "",
-        "Direct Play (HTTP 206)",
-      ].filter(Boolean).join(" · ");
-      $("player-sub").textContent = tech;
-      $("player-tech").textContent = tech;
       $("player-error").hidden = true;
+      toggleCodecPanel(false);
+      renderPlayerCodecInfo(fresh);
 
       nextEpBtn.hidden = state.playQueue.length === 0;
 
@@ -2658,6 +3212,7 @@
         : 0;
 
       const onMeta = () => {
+        renderPlayerCodecInfo(fresh);
         if (seekTo > 0 && (!videoEl.duration || seekTo < videoEl.duration - 5)) {
           videoEl.currentTime = seekTo;
         }
@@ -2690,6 +3245,7 @@
       videoEl.removeAttribute("src");
       videoEl.load();
       state.currentPlay = null;
+      toggleCodecPanel(false);
       if (playerDialog.open) playerDialog.close();
       await refreshCatalog();
       if (state.view.type === "home") renderHome($("content-stage"));
@@ -2697,6 +3253,8 @@
 
     subSelect.onchange = applySubtitleSelection;
     $("player-close").onclick = closePlayer;
+    $("player-codec-toggle").onclick = () => toggleCodecPanel();
+    $("player-codec-close").onclick = () => toggleCodecPanel(false);
     $("player-copy-url").onclick = () => state.currentPlay && copyStreamLink(state.currentPlay.id);
     $("player-error-copy").onclick = () => state.currentPlay && copyStreamLink(state.currentPlay.id);
     nextEpBtn.onclick = async () => {
@@ -2738,6 +3296,9 @@
         videoEl.currentTime = Math.max(0, videoEl.currentTime - 10);
       } else if (e.key.toLowerCase() === "m") {
         videoEl.muted = !videoEl.muted;
+      } else if (e.key.toLowerCase() === "i") {
+        e.preventDefault();
+        toggleCodecPanel();
       } else if (e.key.toLowerCase() === "f") {
         if (document.fullscreenElement) document.exitFullscreen();
         else videoEl.requestFullscreen?.().catch(() => {});

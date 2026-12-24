@@ -5,33 +5,278 @@ export struct MediaItemView {
     title: string,
     meta: string,
     kind: string,
+    overview: string,
+    res-badge: string,
+    video-codec: string,
+    audio-codec: string,
+    container: string,
+    bitrate: string,
+    size-label: string,
+    duration-label: string,
+    subtitles-label: string,
     progress-ratio: float,
     has-resume: bool,
+    played: bool,
     has-poster: bool,
     poster: image,
+    series-id: string,
+    series-name: string,
 }
 
+export component TechPill inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> accent: false;
+    in property <bool> watched: false;
+
+    height: 22px;
+    border-radius: 6px;
+    background: watched ? Theme.watched-soft : accent ? Theme.accent-soft : #ffffff14;
+    border-width: 1px;
+    border-color: watched ? #38c97a66 : accent ? #00a4dc66 : Theme.border-subtle;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: label;
+            color: watched ? Theme.watched : accent ? Theme.accent-bright : Theme.text-primary;
+            font-size: 11px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+    }
+}
+
+/// Vertical 2:3 Cinema Poster Card (matched with Android PosterCard)
+export component PosterCard inherits Rectangle {
+    in property <MediaItemView> item;
+    callback clicked(string);
+
+    width: 158px;
+    height: 282px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 8px;
+
+        Rectangle {
+            width: 158px;
+            height: 230px;
+            border-radius: Theme.radius-md;
+            background: @linear-gradient(155deg, #1b2436 0%, #0d111a 100%);
+            border-color: ta.has-hover ? Theme.accent : Theme.border-subtle;
+            border-width: ta.has-hover ? 2px : 1px;
+            clip: true;
+
+            if item.has-poster : Image {
+                width: 100%;
+                height: 100%;
+                source: item.poster;
+                image-fit: cover;
+            }
+
+            if !item.has-poster : VerticalLayout {
+                padding: 12px;
+                alignment: center;
+                spacing: 6px;
+                Text {
+                    text: item.kind;
+                    color: Theme.accent-bright;
+                    font-size: 10px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: item.title;
+                    color: Theme.text-primary;
+                    font-size: 13px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Top-right badge: Watched or Resolution
+            if item.played || item.res-badge != "" : Rectangle {
+                x: parent.width - self.width - 8px;
+                y: 8px;
+                height: 20px;
+                border-radius: 5px;
+                background: item.played ? #163d28e0 : #080a0fd8;
+                border-width: 1px;
+                border-color: item.played ? Theme.watched : Theme.border-subtle;
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    Text {
+                        text: item.played ? "✓ Selesai" : item.res-badge;
+                        color: item.played ? Theme.watched : Theme.text-primary;
+                        font-size: 10px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Bottom progress bar
+            if item.progress-ratio > 0.0 && !item.played : Rectangle {
+                x: 0px;
+                y: parent.height - 4px;
+                width: parent.width;
+                height: 4px;
+                background: #00000099;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 100%;
+                    width: parent.width * clamp(item.progress-ratio, 0.04, 1.0);
+                    background: Theme.accent;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: item.title;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: item.meta;
+                color: Theme.text-muted;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(item.id); }
+    }
+}
+
+/// 16:9 Continue Watching Card (matched with Android ContinueWatchingCard)
+export component ContinueWatchingCard inherits Rectangle {
+    in property <MediaItemView> item;
+    callback play-clicked(string);
+
+    width: 248px;
+    height: 186px;
+    background: transparent;
+
+    VerticalLayout {
+        spacing: 7px;
+
+        Rectangle {
+            width: 248px;
+            height: 138px;
+            border-radius: Theme.radius-md;
+            background: @linear-gradient(135deg, #1b2436 0%, #0d111a 100%);
+            border-color: ta.has-hover ? Theme.accent : Theme.border-subtle;
+            border-width: ta.has-hover ? 2px : 1px;
+            clip: true;
+
+            if item.has-poster : Image {
+                width: 100%;
+                height: 100%;
+                source: item.poster;
+                image-fit: cover;
+            }
+
+            // Scrim + Play circle
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                background: @linear-gradient(180deg, #00000018 0%, #080a0fcc 100%);
+            }
+
+            Rectangle {
+                width: 42px;
+                height: 42px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 21px;
+                background: ta.has-hover ? Theme.play-white : #00000099;
+                border-width: 1.5px;
+                border-color: #ffffffcc;
+                Text {
+                    text: "▶";
+                    color: ta.has-hover ? Theme.play-white-ink : #ffffff;
+                    font-size: 15px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            Rectangle {
+                x: 0px;
+                y: parent.height - 4px;
+                width: parent.width;
+                height: 4px;
+                background: #000000a0;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 100%;
+                    width: parent.width * clamp(item.progress-ratio, 0.05, 1.0);
+                    background: Theme.accent;
+                }
+            }
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: item.title;
+                color: Theme.text-primary;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: item.meta;
+                color: Theme.accent-bright;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.play-clicked(item.id); }
+    }
+}
+
+/// Episode / Wide Row Card (matched with Android EpisodeRowCard)
 export component MediaCard inherits Rectangle {
     in property <MediaItemView> item;
+    callback open-clicked(string);
     callback play-clicked(string);
     callback refresh-thumb-clicked(string);
 
-    background: Theme.bg-surface;
-    border-color: Theme.border-subtle;
+    background: row-ta.has-hover ? Theme.bg-elevated : Theme.bg-card;
+    border-color: row-ta.has-hover ? #00a4dc66 : Theme.border-subtle;
     border-width: 1px;
     border-radius: Theme.radius-md;
     clip: true;
+
+    row-ta := TouchArea {
+        clicked => { root.open-clicked(item.id); }
+    }
 
     HorizontalLayout {
         padding: 12px;
         spacing: 14px;
 
-        // Poster / Thumbnail slot
         Rectangle {
             width: 168px;
             height: 96px;
             border-radius: Theme.radius-sm;
-            background: @linear-gradient(135deg, #212834 0%, #12151b 100%);
+            background: @linear-gradient(135deg, #1b2436 0%, #0d111a 100%);
             clip: true;
 
             if item.has-poster : Image {
@@ -43,91 +288,102 @@ export component MediaCard inherits Rectangle {
 
             if !item.has-poster : Text {
                 text: item.kind;
-                color: Theme.accent;
+                color: Theme.accent-bright;
                 font-size: 11px;
                 font-weight: 700;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
+
+            if item.progress-ratio > 0.0 : Rectangle {
+                x: 0px;
+                y: parent.height - 4px;
+                width: parent.width;
+                height: 4px;
+                background: #000000aa;
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 100%;
+                    width: parent.width * clamp(item.progress-ratio, 0.05, 1.0);
+                    background: item.played ? Theme.watched : Theme.accent;
+                }
+            }
         }
 
         VerticalLayout {
             horizontal-stretch: 1;
-            spacing: 6px;
+            spacing: 5px;
             alignment: center;
 
             Text {
                 text: item.title;
                 color: Theme.text-primary;
                 font-size: 15px;
-                font-weight: 600;
+                font-weight: 700;
                 overflow: elide;
             }
 
             Text {
                 text: item.meta;
-                color: Theme.text-muted;
+                color: Theme.text-secondary;
                 font-size: 12px;
                 overflow: elide;
             }
 
-            if item.progress-ratio > 0.0 : Rectangle {
-                height: 4px;
-                border-radius: 2px;
-                background: Theme.bg-elevated;
+            HorizontalLayout {
+                spacing: 6px;
+                if item.res-badge != "" : TechPill { label: item.res-badge; accent: true; }
+                if item.video-codec != "" : TechPill { label: item.video-codec; }
+                if item.audio-codec != "" : TechPill { label: item.audio-codec; }
+                if item.container != "" : TechPill { label: item.container; }
+                if item.played : TechPill { label: "✓ Selesai"; watched: true; }
+            }
+        }
 
-                Rectangle {
-                    x: 0px;
-                    y: 0px;
-                    height: 100%;
-                    width: parent.width * clamp(item.progress-ratio, 0.0, 1.0);
-                    border-radius: 2px;
-                    background: Theme.accent;
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: center;
+
+            Rectangle {
+                width: 110px;
+                height: 36px;
+                border-radius: Theme.radius-sm;
+                background: play-ta.has-hover ? Theme.play-white-hover : Theme.play-white;
+
+                Text {
+                    text: item.has-resume ? "▶ Lanjut" : "▶ Putar";
+                    color: Theme.play-white-ink;
+                    font-size: 12px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                play-ta := TouchArea {
+                    clicked => { root.play-clicked(item.id); }
                 }
             }
 
-            HorizontalLayout {
-                spacing: 8px;
+            Rectangle {
+                width: 84px;
+                height: 36px;
+                border-radius: Theme.radius-sm;
+                background: Theme.bg-elevated;
+                border-color: Theme.border-subtle;
+                border-width: 1px;
 
-                Rectangle {
-                    width: 112px;
-                    height: 32px;
-                    border-radius: Theme.radius-sm;
-                    background: play-ta.has-hover ? #f0ab52 : Theme.accent;
-
-                    Text {
-                        text: item.has-resume ? "Lanjutkan" : "Putar";
-                        color: Theme.accent-ink;
-                        font-size: 12px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    play-ta := TouchArea {
-                        clicked => { root.play-clicked(item.id); }
-                    }
+                Text {
+                    text: "Detail";
+                    color: Theme.text-primary;
+                    font-size: 12px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
 
-                Rectangle {
-                    width: 128px;
-                    height: 32px;
-                    border-radius: Theme.radius-sm;
-                    background: Theme.bg-elevated;
-                    border-color: Theme.border-subtle;
-                    border-width: 1px;
-
-                    Text {
-                        text: "Extract Thumb";
-                        color: Theme.text-primary;
-                        font-size: 12px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    TouchArea {
-                        clicked => { root.refresh-thumb-clicked(item.id); }
-                    }
+                TouchArea {
+                    clicked => { root.open-clicked(item.id); }
                 }
             }
         }

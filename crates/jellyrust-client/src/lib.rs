@@ -127,6 +127,56 @@ impl JellyRustClient {
         Self::parse_response(resp).await
     }
 
+    pub async fn list_users(&self) -> Result<Vec<UserDto>, ClientError> {
+        let resp = self
+            .apply_auth(self.http.get(self.url("/Users")))
+            .send()
+            .await?;
+        Self::parse_response(resp).await
+    }
+
+    pub async fn create_user(
+        &self,
+        req: &jellyrust_core::CreateUserRequest,
+    ) -> Result<UserDto, ClientError> {
+        let resp = self
+            .apply_auth(self.http.post(self.url("/Users")))
+            .json(req)
+            .send()
+            .await?;
+        Self::parse_response(resp).await
+    }
+
+    pub async fn update_user(
+        &self,
+        user_id: &str,
+        req: &jellyrust_core::UpdateUserRequest,
+    ) -> Result<UserDto, ClientError> {
+        let resp = self
+            .apply_auth(self.http.put(self.url(&format!("/Users/{user_id}"))))
+            .json(req)
+            .send()
+            .await?;
+        Self::parse_response(resp).await
+    }
+
+    pub async fn delete_user(&self, user_id: &str) -> Result<(), ClientError> {
+        let resp = self
+            .apply_auth(self.http.delete(self.url(&format!("/Users/{user_id}"))))
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            let message = match resp.json::<ApiErrorBody>().await {
+                Ok(body) => format!("{}: {}", body.code, body.message),
+                Err(_) => status.to_string(),
+            };
+            Err(ClientError::Api { status, message })
+        }
+    }
+
     pub async fn create_api_key(&self, label: impl Into<String>) -> Result<ApiKeyDto, ClientError> {
         let resp = self
             .apply_auth(self.http.post(self.url("/Users/ApiKeys")))

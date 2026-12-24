@@ -54,6 +54,11 @@ actor JellyRustClient {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
+    func publicInfo() async throws -> PublicSystemInfo {
+        let req = try makeRequest(path: "/System/Info/Public")
+        return try await send(req)
+    }
+
     func authenticate(username: String, password: String, register: Bool) async throws -> AuthResponse {
         let payload = try JSONEncoder().encode(AuthenticateRequest(username: username, password: password))
         let path = register ? "/Users/Register" : "/Users/AuthenticateByName"
@@ -61,6 +66,11 @@ actor JellyRustClient {
         let auth: AuthResponse = try await send(req)
         self.token = auth.accessToken
         return auth
+    }
+
+    func me() async throws -> UserDto {
+        let req = try makeRequest(path: "/Users/Me")
+        return try await send(req)
     }
 
     func listLibraries() async throws -> [LibraryDto] {
@@ -94,15 +104,31 @@ actor JellyRustClient {
         return resp.items
     }
 
+    func getItem(itemId: String) async throws -> MediaItemDto {
+        let req = try makeRequest(path: "/Items/\(itemId)")
+        return try await send(req)
+    }
+
     func getResumeItems() async throws -> [MediaItemDto] {
         let req = try makeRequest(path: "/Items/Resume")
         let resp: ItemsResponse = try await send(req)
         return resp.items
     }
 
-    func listShows(libraryId: String? = nil) async throws -> [SeriesDto] {
-        let path = libraryId.map { "/Shows?library_id=\($0)" } ?? "/Shows"
-        let req = try makeRequest(path: path)
+    func listShows(libraryId: String? = nil, search: String? = nil) async throws -> [SeriesDto] {
+        var comps = URLComponents(string: "\(baseURL)/Shows")
+        var query: [URLQueryItem] = []
+        if let libraryId { query.append(.init(name: "library_id", value: libraryId)) }
+        if let search, !search.trimmingCharacters(in: .whitespaces).isEmpty {
+            query.append(.init(name: "search", value: search))
+        }
+        if !query.isEmpty { comps?.queryItems = query }
+        guard let url = comps?.url else { throw JellyRustAPIError.invalidURL }
+        var req = URLRequest(url: url)
+        if let token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+        }
         let resp: SeriesListResponse = try await send(req)
         return resp.series
     }
@@ -122,11 +148,21 @@ actor JellyRustClient {
         return try await send(req)
     }
 
-    func reportProgress(itemId: String, positionSecs: Double, isPaused: Bool) async {
+    func reportProgress(itemId: String, positionSecs: Double, isPaused: Bool, played: Bool? = nil) async {
         let body = try? JSONEncoder().encode(
-            PlaybackProgressRequest(itemId: itemId, positionSecs: positionSecs, isPaused: isPaused, played: nil)
+            PlaybackProgressRequest(itemId: itemId, positionSecs: positionSecs, isPaused: isPaused, played: played)
         )
         guard let req = try? makeRequest(path: "/Sessions/Playing/Progress", method: "POST", body: body) else {
+            return
+        }
+        _ = try? await session.data(for: req)
+    }
+
+    func reportStopped(itemId: String, positionSecs: Double, played: Bool? = nil) async {
+        let body = try? JSONEncoder().encode(
+            PlaybackProgressRequest(itemId: itemId, positionSecs: positionSecs, isPaused: true, played: played)
+        )
+        guard let req = try? makeRequest(path: "/Sessions/Playing/Stopped", method: "POST", body: body) else {
             return
         }
         _ = try? await session.data(for: req)

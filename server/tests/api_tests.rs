@@ -677,9 +677,11 @@ async fn webui_player_and_admin_routes() {
         .unwrap();
         assert!(html.contains("JellyRust — Media Player"));
         assert!(html.contains("player-dialog"));
+        assert!(html.contains("player-codec-panel"));
+        assert!(html.contains("Kelola Pengguna"));
     }
 
-    // /admin serves the lightweight STB setup page
+    // /admin serves the cinema-matched Admin Console
     let admin_resp = app
         .oneshot(
             Request::builder()
@@ -701,7 +703,8 @@ async fn webui_player_and_admin_routes() {
             .to_vec(),
     )
     .unwrap();
-    assert!(admin_html.contains("JellyRust STB Server"));
+    assert!(admin_html.contains("JellyRust — Admin Console"));
+    assert!(admin_html.contains("Kelola Pengguna"));
     assert!(admin_html.contains("/web"));
 }
 
@@ -1115,6 +1118,217 @@ async fn tmdb_config_identify_manual_edit_and_nfo_download() {
         serde_json::from_slice(&del_tmdb.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert_eq!(st_after["configured"], false);
 }
+
+#[tokio::test]
+async fn admin_manage_users_crud_and_guards() {
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test Manage Users".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // 1. Register first user (admin)
+    let reg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "boss".into(),
+                        password: "password123".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let admin_auth: AuthResponse =
+        serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let admin_bearer = format!("Bearer {}", admin_auth.access_token);
+
+    // 2. Admin cannot demote the sole admin or delete self
+    let demote_self = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/Users/{}", admin_auth.user.id))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &admin_bearer)
+                .body(Body::from(serde_json::json!({ "is_admin": false }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(demote_self.status(), StatusCode::BAD_REQUEST);
+
+    let delete_self = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/Users/{}", admin_auth.user.id))
+                .header(header::AUTHORIZATION, &admin_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_self.status(), StatusCode::BAD_REQUEST);
+
+    // 3. Admin creates a standard user via POST /Users
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &admin_bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "username": "keluarga1",
+                        "password": "user1234",
+                        "is_admin": false
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let created_user: jellyrust_core::UserDto =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(created_user.username, "keluarga1");
+    assert!(!created_user.is_admin);
+
+    // 4. Standard user logs in and gets 403 Forbidden on GET /Users
+    let login_user = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/AuthenticateByName")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "username": "keluarga1", "password": "user1234" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_user.status(), StatusCode::OK);
+    let user_auth: AuthResponse =
+        serde_json::from_slice(&login_user.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+
+    let forbidden = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Users")
+                .header(header::AUTHORIZATION, format!("Bearer {}", user_auth.access_token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
+
+    // 5. Admin lists users (2 users), promotes keluarga1 & resets password
+    let list_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Users")
+                .header(header::AUTHORIZATION, &admin_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_resp.status(), StatusCode::OK);
+    let all_users: Vec<jellyrust_core::UserDto> =
+        serde_json::from_slice(&list_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(all_users.len(), 2);
+
+    let upd_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/Users/{}", created_user.id))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &admin_bearer)
+                .body(Body::from(
+                    serde_json::json!({ "is_admin": true, "password": "newpass99" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upd_resp.status(), StatusCode::OK);
+    let upd_user: jellyrust_core::UserDto =
+        serde_json::from_slice(&upd_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert!(upd_user.is_admin);
+
+    // 6. Verify reset password works for login
+    let login_new = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/AuthenticateByName")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::json!({ "username": "keluarga1", "password": "newpass99" })
+                        .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(login_new.status(), StatusCode::OK);
+
+    // 7. Admin deletes keluarga1
+    let del_resp = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/Users/{}", created_user.id))
+                .header(header::AUTHORIZATION, &admin_bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_resp.status(), StatusCode::OK);
+}
+
 
 
 

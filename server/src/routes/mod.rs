@@ -26,10 +26,16 @@ pub fn build_router(state: AppState) -> Router {
         .route("/admin", get(system::admin_page))
         .route("/health", get(system::health))
         .route("/System/Info/Public", get(system::public_info))
-        // Authentication & API keys
+        // Authentication, User Management & API keys
+        .route("/Users", get(auth::list_users).post(auth::create_user))
+        .route(
+            "/Users/:id",
+            put(auth::update_user).delete(auth::delete_user),
+        )
         .route("/Users/Register", post(auth::register))
         .route("/Users/AuthenticateByName", post(auth::authenticate_by_name))
         .route("/Users/Me", get(auth::me))
+        .route("/Users/Me/Password", post(auth::change_my_password))
         .route("/Users/ApiKeys", post(auth::create_api_key))
         // Native Google Drive Integration (Admin)
         .route(

@@ -10,7 +10,10 @@ use jellyrust_client::JellyRustClient;
 use jellyrust_core::{
     LibraryDto, MediaItemDto, MediaKind, PlaybackProgressRequest, SeriesDetailDto, SeriesDto,
 };
-use player::{format_secs, NativePlayerState};
+use player::{
+    format_bitrate, format_bytes, format_codec, format_resolution, format_resolution_detail,
+    format_secs, NativePlayerState,
+};
 use slint::{ComponentHandle, Image, ModelRc, SharedString, VecModel};
 use subtitle::{active_cue_text, parse_webvtt, SubtitleCue};
 use tokio::sync::mpsc;
@@ -26,16 +29,24 @@ enum WorkerCmd {
         register: bool,
     },
     Logout,
+    LoadHome,
     LoadCatalog {
         library_id: Option<String>,
         search: Option<String>,
+        unwatched_only: bool,
     },
     LoadShows,
+    OpenItemDetail {
+        item_id: String,
+    },
     OpenSeries {
         series_id: String,
     },
     SelectSeason {
         season_number: i32,
+    },
+    ToggleItemWatched {
+        item_id: String,
     },
     RefreshSeriesPoster {
         series_id: String,
@@ -48,6 +59,7 @@ enum WorkerCmd {
     },
     PlayItem {
         item_id: String,
+        resume: bool,
     },
     TogglePlay,
     ToggleStreamMode,
@@ -61,6 +73,7 @@ fn to_library_views(libs: &[LibraryDto]) -> Vec<LibraryView> {
         .map(|l| LibraryView {
             id: SharedString::from(l.id.as_str()),
             name: SharedString::from(l.name.as_str()),
+            kind: SharedString::from(l.kind.as_str()),
             item_count: l.item_count as i32,
         })
         .collect()
@@ -71,9 +84,50 @@ struct MediaViewPayload {
     title: String,
     meta: String,
     kind: String,
+    overview: String,
+    res_badge: String,
+    video_codec: String,
+    audio_codec: String,
+    container: String,
+    bitrate: String,
+    size_label: String,
+    duration_label: String,
+    subtitles_label: String,
     progress_ratio: f32,
     has_resume: bool,
+    played: bool,
     poster_bytes: Option<Vec<u8>>,
+    series_id: String,
+    series_name: String,
+}
+
+impl MediaViewPayload {
+    fn into_slint(self) -> MediaItemView {
+        let decoded = self.poster_bytes.as_deref().and_then(decode_poster_image);
+        let has_poster = decoded.is_some();
+        MediaItemView {
+            id: self.id.into(),
+            title: self.title.into(),
+            meta: self.meta.into(),
+            kind: self.kind.into(),
+            overview: self.overview.into(),
+            res_badge: self.res_badge.into(),
+            video_codec: self.video_codec.into(),
+            audio_codec: self.audio_codec.into(),
+            container: self.container.into(),
+            bitrate: self.bitrate.into(),
+            size_label: self.size_label.into(),
+            duration_label: self.duration_label.into(),
+            subtitles_label: self.subtitles_label.into(),
+            progress_ratio: self.progress_ratio,
+            has_resume: self.has_resume,
+            played: self.played,
+            has_poster,
+            poster: decoded.unwrap_or_default(),
+            series_id: self.series_id.into(),
+            series_name: self.series_name.into(),
+        }
+    }
 }
 
 struct SeriesViewPayload {
@@ -84,6 +138,108 @@ struct SeriesViewPayload {
     poster_bytes: Option<Vec<u8>>,
 }
 
+async fn prepare_single_payload(
+    client: &JellyRustClient,
+    m: &MediaItemDto,
+    poster_cache: &mut HashMap<String, Vec<u8>>,
+) -> MediaViewPayload {
+    let res_badge = format_resolution(m.width, m.height);
+    let dur = m.duration_secs.map(format_secs).unwrap_or_default();
+    let vcodec = format_codec(m.video_codec.as_deref());
+    let acodec = format_codec(m.audio_codec.as_deref());
+    let container = m.container.to_uppercase();
+    let ep_tag = match (m.season_number, m.episode_number) {
+        (Some(s), Some(e)) => format!("S{s:02}E{e:02}"),
+        _ => String::new(),
+    };
+    let meta_parts: Vec<String> = [
+        ep_tag,
+        res_badge.clone(),
+        vcodec.clone(),
+        dur.clone(),
+        container.clone(),
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect();
+
+    let subs_label = if m.subtitles.is_empty() {
+        "Tidak ada".into()
+    } else {
+        format!(
+            "{} track ({})",
+            m.subtitles.len(),
+            m.subtitles
+                .iter()
+                .map(|s| {
+                    if s.title.is_empty() {
+                        s.language.to_uppercase()
+                    } else {
+                        s.title.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+
+    let ratio = match m.duration_secs {
+        Some(d) if d > 0.0 => (m.playback_position_secs / d).clamp(0.0, 1.0) as f32,
+        _ => 0.0,
+    };
+
+    let poster_bytes = if let Some(url) = &m.poster_url {
+        if let Some(cached) = poster_cache.get(url) {
+            Some(cached.clone())
+        } else if let Ok(bytes) = client.fetch_bytes(url).await {
+            poster_cache.insert(url.clone(), bytes.clone());
+            Some(bytes)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let display_title = match (&m.series_name, m.season_number, m.episode_number) {
+        (Some(sname), Some(s), Some(e)) => match &m.episode_title {
+            Some(et) if !et.is_empty() => format!("{sname} S{s:02}E{e:02} — {et}"),
+            _ => format!("{sname} S{s:02}E{e:02}"),
+        },
+        _ => m.title.clone(),
+    };
+
+    MediaViewPayload {
+        id: m.id.clone(),
+        title: display_title,
+        meta: if meta_parts.is_empty() {
+            "Direct Play".into()
+        } else {
+            meta_parts.join(" · ")
+        },
+        kind: if m.series_id.is_some() {
+            "EPISODE".into()
+        } else {
+            m.kind.as_str().to_uppercase()
+        },
+        overview: m.overview.clone().unwrap_or_default(),
+        res_badge,
+        video_codec: vcodec,
+        audio_codec: acodec,
+        container,
+        bitrate: format_bitrate(m.bitrate),
+        size_label: format_bytes(m.size_bytes),
+        duration_label: dur,
+        subtitles_label: subs_label,
+        progress_ratio: ratio,
+        has_resume: m.playback_position_secs > 5.0 && !m.played,
+        played: m.played,
+        poster_bytes,
+        series_id: m.series_id.clone().unwrap_or_default(),
+        series_name: m.series_name.clone().unwrap_or_default(),
+    }
+}
+
 async fn prepare_media_payloads(
     client: &JellyRustClient,
     items: &[MediaItemDto],
@@ -91,71 +247,22 @@ async fn prepare_media_payloads(
 ) -> Vec<MediaViewPayload> {
     let mut out = Vec::with_capacity(items.len());
     for m in items {
-        let res = match (m.width, m.height) {
-            (Some(w), Some(h)) => format!("{w}x{h}"),
-            _ => m.container.to_uppercase(),
-        };
-        let dur = m.duration_secs.map(format_secs).unwrap_or_else(|| "—".into());
-        let ep_tag = match (m.season_number, m.episode_number) {
-            (Some(s), Some(e)) => format!("S{s:02}E{e:02} · "),
-            _ => String::new(),
-        };
-        let sub_info = if m.subtitles.is_empty() {
-            String::new()
-        } else {
-            format!(" · {} sub", m.subtitles.len())
-        };
-        let ratio = match m.duration_secs {
-            Some(d) if d > 0.0 => (m.playback_position_secs / d).clamp(0.0, 1.0) as f32,
-            _ => 0.0,
-        };
-
-        let poster_bytes = if let Some(url) = &m.poster_url {
-            if let Some(cached) = poster_cache.get(url) {
-                Some(cached.clone())
-            } else if let Ok(bytes) = client.fetch_bytes(url).await {
-                poster_cache.insert(url.clone(), bytes.clone());
-                Some(bytes)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        out.push(MediaViewPayload {
-            id: m.id.clone(),
-            title: m.title.clone(),
-            meta: format!("{ep_tag}{dur} · {res}{sub_info}"),
-            kind: format!("{} · {}", m.kind.as_str().to_uppercase(), res),
-            progress_ratio: ratio,
-            has_resume: m.playback_position_secs > 5.0 && !m.played,
-            poster_bytes,
-        });
+        out.push(prepare_single_payload(client, m, poster_cache).await);
     }
     out
 }
 
 fn push_media_payloads_to_ui(weak: &slint::Weak<AppWindow>, payloads: Vec<MediaViewPayload>) {
     let _ = weak.upgrade_in_event_loop(move |win| {
-        let views: Vec<MediaItemView> = payloads
-            .into_iter()
-            .map(|p| {
-                let decoded = p.poster_bytes.as_deref().and_then(decode_poster_image);
-                let has_poster = decoded.is_some();
-                MediaItemView {
-                    id: p.id.into(),
-                    title: p.title.into(),
-                    meta: p.meta.into(),
-                    kind: p.kind.into(),
-                    progress_ratio: p.progress_ratio,
-                    has_resume: p.has_resume,
-                    has_poster,
-                    poster: decoded.unwrap_or_default(),
-                }
-            })
-            .collect();
+        let views: Vec<MediaItemView> = payloads.into_iter().map(MediaViewPayload::into_slint).collect();
         win.set_items(ModelRc::from(Rc::new(VecModel::from(views))));
+    });
+}
+
+fn push_resume_payloads_to_ui(weak: &slint::Weak<AppWindow>, payloads: Vec<MediaViewPayload>) {
+    let _ = weak.upgrade_in_event_loop(move |win| {
+        let views: Vec<MediaItemView> = payloads.into_iter().map(MediaViewPayload::into_slint).collect();
+        win.set_resume_items(ModelRc::from(Rc::new(VecModel::from(views))));
     });
 }
 
@@ -217,9 +324,42 @@ fn push_player_ui(
     subtitle_cues: &[SubtitleCue],
 ) {
     let snapshot = state.map(|s| {
+        let it = &s.playback.item;
         let cue = active_cue_text(subtitle_cues, s.position_secs);
+        let res_tag = format_resolution(it.width, it.height);
+        let res_detail = format_resolution_detail(it.width, it.height);
+        let vcodec = format_codec(it.video_codec.as_deref());
+        let acodec = format_codec(it.audio_codec.as_deref());
+        let container = it.container.to_uppercase();
+        let bitrate = format_bitrate(it.bitrate);
+        let size = format_bytes(it.size_bytes);
+        let subs_info = if it.subtitles.is_empty() {
+            "Tidak ada".into()
+        } else {
+            format!("{} track (WebVTT)", it.subtitles.len())
+        };
+        let summary = [
+            res_tag,
+            vcodec.clone(),
+            acodec.clone(),
+            container.clone(),
+            s.mode_label().to_string(),
+        ]
+        .into_iter()
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+
         (
-            s.playback.item.title.clone(),
+            it.title.clone(),
+            summary,
+            if vcodec.is_empty() { "Auto / Native".into() } else { vcodec },
+            if acodec.is_empty() { "Auto / Native".into() } else { acodec },
+            res_detail,
+            container,
+            bitrate,
+            size,
+            subs_info,
             s.mode_label().to_string(),
             s.subtitle_label(),
             s.formatted_time(),
@@ -229,9 +369,34 @@ fn push_player_ui(
         )
     });
     let _ = weak.upgrade_in_event_loop(move |win| {
-        if let Some((title, mode, sub, time, playing, ratio, cue)) = snapshot {
+        if let Some((
+            title,
+            summary,
+            vcodec,
+            acodec,
+            res_detail,
+            container,
+            bitrate,
+            size,
+            subs_info,
+            mode,
+            sub,
+            time,
+            playing,
+            ratio,
+            cue,
+        )) = snapshot
+        {
             win.set_player_active(true);
             win.set_player_title(title.into());
+            win.set_player_codec_summary(summary.into());
+            win.set_player_video_codec(vcodec.into());
+            win.set_player_audio_codec(acodec.into());
+            win.set_player_resolution(res_detail.into());
+            win.set_player_container(container.into());
+            win.set_player_bitrate(bitrate.into());
+            win.set_player_size(size.into());
+            win.set_player_subtitles_info(subs_info.into());
             win.set_player_mode_label(mode.into());
             win.set_player_subtitle_label(sub.into());
             win.set_player_time_label(time.into());
@@ -241,6 +406,7 @@ fn push_player_ui(
         } else {
             win.set_player_active(false);
             win.set_stage_open(false);
+            win.set_show_codec_panel(false);
             win.set_player_is_playing(false);
             win.set_active_subtitle_text("".into());
             win.set_video_frame(Image::default());
@@ -264,6 +430,40 @@ async fn load_active_subtitle_cues(
     }
 }
 
+async fn refresh_home_data(
+    c: &JellyRustClient,
+    weak: &slint::Weak<AppWindow>,
+    poster_cache: &mut HashMap<String, Vec<u8>>,
+) {
+    let libs = c.list_libraries().await.unwrap_or_default();
+    let resume = c.get_resume_items().await.map(|r| r.items).unwrap_or_default();
+    let items = c.list_items(None, None).await.map(|r| r.items).unwrap_or_default();
+    let shows = c.list_shows(None, None).await.map(|r| r.series).unwrap_or_default();
+
+    let hero_dto = resume.first().or_else(|| items.first()).cloned();
+    let hero_payload = match hero_dto {
+        Some(ref h) => Some(prepare_single_payload(c, h, poster_cache).await),
+        None => None,
+    };
+    let resume_payloads = prepare_media_payloads(c, &resume, poster_cache).await;
+    let item_payloads = prepare_media_payloads(c, &items, poster_cache).await;
+    let show_payloads = prepare_series_payloads(c, &shows, poster_cache).await;
+    let lib_views = to_library_views(&libs);
+
+    let _ = weak.upgrade_in_event_loop(move |win| {
+        win.set_libraries(ModelRc::from(Rc::new(VecModel::from(lib_views))));
+        if let Some(hp) = hero_payload {
+            win.set_has_hero(true);
+            win.set_hero_item(hp.into_slint());
+        } else {
+            win.set_has_hero(false);
+        }
+    });
+    push_resume_payloads_to_ui(weak, resume_payloads);
+    push_media_payloads_to_ui(weak, item_payloads);
+    push_series_payloads_to_ui(weak, show_payloads);
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     tracing_subscriber::fmt::init();
 
@@ -271,11 +471,11 @@ fn main() -> Result<(), slint::PlatformError> {
     let (tx, mut rx) = mpsc::unbounded_channel::<WorkerCmd>();
     let weak = app.as_weak();
 
-    // Dedicated background tokio runtime powering API calls, thumbnail decoding, native video frames, & resume sync.
     std::thread::spawn(move || {
         let rt = tokio::runtime::Runtime::new().expect("Failed to start Tokio runtime");
         rt.block_on(async move {
             let mut client: Option<JellyRustClient> = None;
+            let mut transcoding_enabled = false;
             let mut active_player: Option<NativePlayerState> = None;
             let mut active_pipeline: Option<VideoPipelineHandle> = None;
             let mut active_cues: Vec<SubtitleCue> = Vec::new();
@@ -290,6 +490,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         match cmd {
                             WorkerCmd::Login { url, username, password, register } => {
                                 let mut c = JellyRustClient::new(url);
+                                let pub_info = c.public_info().await.ok();
                                 let result = if register {
                                     c.register(username, password).await
                                 } else {
@@ -297,20 +498,25 @@ fn main() -> Result<(), slint::PlatformError> {
                                 };
                                 match result {
                                     Ok(auth) => {
-                                        let libs = c.list_libraries().await.unwrap_or_default();
-                                        let items = c.list_items(None, None).await.map(|r| r.items).unwrap_or_default();
-                                        let media_payloads = prepare_media_payloads(&c, &items, &mut poster_cache).await;
-                                        client = Some(c);
-                                        let lib_views = to_library_views(&libs);
+                                        transcoding_enabled = pub_info.as_ref().map(|i| i.transcoding_enabled).unwrap_or(false);
+                                        let mode_text = if transcoding_enabled {
+                                            "Direct Play + Transcode"
+                                        } else {
+                                            "Direct Play Only (STB 1GB)"
+                                        };
                                         let uname = auth.user.username;
+                                        let is_admin = auth.user.is_admin;
                                         let _ = weak.upgrade_in_event_loop(move |win| {
                                             win.set_logged_in(true);
-                                            win.set_view_mode("catalog".into());
+                                            win.set_view_mode("home".into());
                                             win.set_current_user(uname.into());
+                                            win.set_is_admin(is_admin);
+                                            win.set_transcoding_enabled(transcoding_enabled);
+                                            win.set_server_mode_label(mode_text.into());
                                             win.set_status_message("".into());
-                                            win.set_libraries(ModelRc::from(Rc::new(VecModel::from(lib_views))));
                                         });
-                                        push_media_payloads_to_ui(&weak, media_payloads);
+                                        refresh_home_data(&c, &weak, &mut poster_cache).await;
+                                        client = Some(c);
                                     }
                                     Err(err) => {
                                         let msg = err.to_string();
@@ -332,10 +538,24 @@ fn main() -> Result<(), slint::PlatformError> {
                                     win.set_status_message("".into());
                                 });
                             }
-                            WorkerCmd::LoadCatalog { library_id, search } => {
+                            WorkerCmd::LoadHome => {
+                                if let Some(c) = &client {
+                                    let _ = weak.upgrade_in_event_loop(|win| {
+                                        win.set_view_mode("home".into());
+                                        win.set_status_message("".into());
+                                    });
+                                    refresh_home_data(c, &weak, &mut poster_cache).await;
+                                }
+                            }
+                            WorkerCmd::LoadCatalog { library_id, search, unwatched_only } => {
                                 if let Some(c) = &client {
                                     if let Ok(resp) = c.list_items(library_id.as_deref(), search.as_deref()).await {
-                                        let payloads = prepare_media_payloads(c, &resp.items, &mut poster_cache).await;
+                                        let filtered: Vec<MediaItemDto> = if unwatched_only {
+                                            resp.items.into_iter().filter(|i| !i.played).collect()
+                                        } else {
+                                            resp.items
+                                        };
+                                        let payloads = prepare_media_payloads(c, &filtered, &mut poster_cache).await;
                                         push_media_payloads_to_ui(&weak, payloads);
                                     }
                                 }
@@ -354,6 +574,46 @@ fn main() -> Result<(), slint::PlatformError> {
                                             let msg = e.to_string();
                                             let _ = weak.upgrade_in_event_loop(move |win| {
                                                 win.set_status_message(msg.into());
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                            WorkerCmd::OpenItemDetail { item_id } => {
+                                if let Some(c) = &client {
+                                    match c.get_item(&item_id).await {
+                                        Ok(item) => {
+                                            let payload = prepare_single_payload(c, &item, &mut poster_cache).await;
+                                            let _ = weak.upgrade_in_event_loop(move |win| {
+                                                win.set_detail_item(payload.into_slint());
+                                                win.set_view_mode("item-detail".into());
+                                                win.set_status_message("".into());
+                                            });
+                                        }
+                                        Err(e) => {
+                                            let msg = e.to_string();
+                                            let _ = weak.upgrade_in_event_loop(move |win| {
+                                                win.set_status_message(msg.into());
+                                            });
+                                        }
+                                    }
+                                }
+                            }
+                            WorkerCmd::ToggleItemWatched { item_id } => {
+                                if let Some(c) = &client {
+                                    if let Ok(item) = c.get_item(&item_id).await {
+                                        let next_played = !item.played;
+                                        let _ = c.report_progress(&PlaybackProgressRequest {
+                                            item_id: item.id.clone(),
+                                            position_secs: if next_played { item.duration_secs.unwrap_or(0.0) } else { 0.0 },
+                                            is_paused: true,
+                                            played: Some(next_played),
+                                        }).await;
+                                        if let Ok(updated) = c.get_item(&item_id).await {
+                                            let payload = prepare_single_payload(c, &updated, &mut poster_cache).await;
+                                            let _ = weak.upgrade_in_event_loop(move |win| {
+                                                win.set_detail_item(payload.into_slint());
+                                                win.set_status_message(if next_played { "Ditandai sudah ditonton." } else { "Ditandai belum ditonton." }.into());
                                             });
                                         }
                                     }
@@ -415,7 +675,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     match c.refresh_show_artwork(&series_id).await {
                                         Ok(res) => {
                                             poster_cache.remove(&format!("/Shows/{series_id}/Images/Primary"));
-                                            let msg = format!("Poster di-extract dari public source: {}", res.source);
+                                            let msg = format!("Poster diperbarui ({})", res.source);
                                             let _ = weak.upgrade_in_event_loop(move |win| {
                                                 win.set_status_message(msg.into());
                                             });
@@ -438,13 +698,13 @@ fn main() -> Result<(), slint::PlatformError> {
                                     match c.refresh_item_artwork(&item_id).await {
                                         Ok(res) => {
                                             poster_cache.remove(&format!("/Items/{item_id}/Images/Primary"));
-                                            let msg = format!("Thumbnail diekstrak dari: {}", res.source);
-                                            let _ = weak.upgrade_in_event_loop(move |win| {
-                                                win.set_status_message(msg.into());
-                                            });
-                                            if let Ok(resp) = c.list_items(None, None).await {
-                                                let payloads = prepare_media_payloads(c, &resp.items, &mut poster_cache).await;
-                                                push_media_payloads_to_ui(&weak, payloads);
+                                            let msg = format!("Poster diperbarui ({})", res.source);
+                                            if let Ok(updated) = c.get_item(&item_id).await {
+                                                let payload = prepare_single_payload(c, &updated, &mut poster_cache).await;
+                                                let _ = weak.upgrade_in_event_loop(move |win| {
+                                                    win.set_detail_item(payload.into_slint());
+                                                    win.set_status_message(msg.into());
+                                                });
                                             }
                                         }
                                         Err(e) => {
@@ -461,7 +721,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                     match c.scan_library(&library_id).await {
                                         Ok(rep) => {
                                             let msg = format!(
-                                                "Scan selesai: {} file, {} baru, {} series, {} thumbnail",
+                                                "Scan selesai: {} file, {} baru, {} serial, {} poster",
                                                 rep.scanned_files, rep.added_items, rep.series_indexed, rep.artwork_fetched
                                             );
                                             let libs = c.list_libraries().await.unwrap_or_default();
@@ -483,11 +743,11 @@ fn main() -> Result<(), slint::PlatformError> {
                                     }
                                 }
                             }
-                            WorkerCmd::PlayItem { item_id } => {
+                            WorkerCmd::PlayItem { item_id, resume } => {
                                 if let Some(c) = &client {
                                     match c.get_playback_info(&item_id).await {
                                         Ok(info) => {
-                                            let st = NativePlayerState::start(info);
+                                            let st = NativePlayerState::start(info, resume, transcoding_enabled);
                                             let is_audio = st.playback.item.kind == MediaKind::Audio;
                                             active_cues = load_active_subtitle_cues(c, &st).await;
                                             active_pipeline = Some(spawn_video_frame_pipeline(
@@ -522,15 +782,17 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             WorkerCmd::ToggleStreamMode => {
                                 if let Some(st) = &mut active_player {
-                                    st.toggle_mode();
-                                    let is_audio = st.playback.item.kind == MediaKind::Audio;
-                                    active_pipeline = Some(spawn_video_frame_pipeline(
-                                        weak.clone(),
-                                        st.active_stream_url().to_string(),
-                                        st.position_secs,
-                                        is_audio,
-                                    ));
-                                    push_player_ui(&weak, Some(st), &active_cues);
+                                    if transcoding_enabled {
+                                        st.toggle_mode();
+                                        let is_audio = st.playback.item.kind == MediaKind::Audio;
+                                        active_pipeline = Some(spawn_video_frame_pipeline(
+                                            weak.clone(),
+                                            st.active_stream_url().to_string(),
+                                            st.position_secs,
+                                            is_audio,
+                                        ));
+                                        push_player_ui(&weak, Some(st), &active_cues);
+                                    }
                                 }
                             }
                             WorkerCmd::CycleSubtitle => {
@@ -626,24 +888,86 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let tx = tx.clone();
+        app.on_select_home(move || {
+            let _ = tx.send(WorkerCmd::LoadHome);
+        });
+    }
+    {
+        let tx = tx.clone();
         let weak_sel = app.as_weak();
         app.on_select_library(move |id, title| {
-            if let Some(win) = weak_sel.upgrade() {
-                win.set_view_mode("catalog".into());
-                win.set_active_library_id(id.clone());
-                win.set_active_library_title(title);
-            }
+            let unwatched = weak_sel
+                .upgrade()
+                .map(|win| {
+                    win.set_view_mode("library".into());
+                    win.set_active_library_id(id.clone());
+                    win.set_active_library_title(title);
+                    win.get_filter_unwatched()
+                })
+                .unwrap_or(false);
             let lib_opt = if id.is_empty() { None } else { Some(id.into()) };
             let _ = tx.send(WorkerCmd::LoadCatalog {
                 library_id: lib_opt,
                 search: None,
+                unwatched_only: unwatched,
             });
+        });
+    }
+    {
+        let tx = tx.clone();
+        let weak_filt = app.as_weak();
+        app.on_toggle_unwatched_filter(move || {
+            if let Some(win) = weak_filt.upgrade() {
+                let next = !win.get_filter_unwatched();
+                win.set_filter_unwatched(next);
+                let id: String = win.get_active_library_id().into();
+                let lib_opt = if id.is_empty() { None } else { Some(id) };
+                let _ = tx.send(WorkerCmd::LoadCatalog {
+                    library_id: lib_opt,
+                    search: None,
+                    unwatched_only: next,
+                });
+            }
         });
     }
     {
         let tx = tx.clone();
         app.on_select_shows_view(move || {
             let _ = tx.send(WorkerCmd::LoadShows);
+        });
+    }
+    {
+        let tx = tx.clone();
+        let weak_s = app.as_weak();
+        app.on_select_search_view(move || {
+            let q = weak_s
+                .upgrade()
+                .map(|win| {
+                    win.set_view_mode("search".into());
+                    win.get_search_query().to_string()
+                })
+                .unwrap_or_default();
+            let _ = tx.send(WorkerCmd::LoadCatalog {
+                library_id: None,
+                search: if q.is_empty() { None } else { Some(q) },
+                unwatched_only: false,
+            });
+        });
+    }
+    {
+        let tx = tx.clone();
+        app.on_open_item_detail(move |item_id| {
+            let _ = tx.send(WorkerCmd::OpenItemDetail {
+                item_id: item_id.into(),
+            });
+        });
+    }
+    {
+        let tx = tx.clone();
+        app.on_toggle_item_watched(move |item_id| {
+            let _ = tx.send(WorkerCmd::ToggleItemWatched {
+                item_id: item_id.into(),
+            });
         });
     }
     {
@@ -690,22 +1014,21 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let tx = tx.clone();
-        let weak_search = app.as_weak();
         app.on_search_changed(move |q| {
-            let lib_opt = weak_search.upgrade().and_then(|win| {
-                let id: String = win.get_active_library_id().into();
-                if id.is_empty() { None } else { Some(id) }
-            });
             let _ = tx.send(WorkerCmd::LoadCatalog {
-                library_id: lib_opt,
+                library_id: None,
                 search: Some(q.into()),
+                unwatched_only: false,
             });
         });
     }
     {
         let tx = tx.clone();
-        app.on_play_item(move |id| {
-            let _ = tx.send(WorkerCmd::PlayItem { item_id: id.into() });
+        app.on_play_item(move |id, resume| {
+            let _ = tx.send(WorkerCmd::PlayItem {
+                item_id: id.into(),
+                resume,
+            });
         });
     }
     {
