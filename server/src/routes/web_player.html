@@ -1017,6 +1017,97 @@
       color: var(--ink-secondary);
     }
 
+    /* ================= METADATA MANAGER / TMDB DIALOG ================= */
+    .meta-dialog {
+      width: min(760px, calc(100dvw - 1.5rem));
+      max-height: min(88dvh, 820px);
+      padding: 0;
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--ink-primary);
+      box-shadow: var(--shadow-overlay);
+      overflow: hidden;
+    }
+
+    .meta-dialog::backdrop {
+      background: rgba(0, 0, 0, 0.78);
+      backdrop-filter: blur(4px);
+    }
+
+    .meta-shell {
+      display: grid;
+      grid-template-rows: auto auto minmax(0, 1fr);
+      max-height: min(88dvh, 820px);
+    }
+
+    .meta-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border-subtle);
+      background: #10141c;
+    }
+
+    .meta-tabs {
+      display: flex;
+      gap: 0.5rem;
+      padding: 0.7rem 1.25rem;
+      border-bottom: 1px solid var(--border-subtle);
+      background: #121720;
+    }
+
+    .meta-body {
+      padding: 1.15rem 1.25rem 1.35rem;
+      overflow-y: auto;
+      display: grid;
+      gap: 1rem;
+      align-content: start;
+    }
+
+    .tmdb-results {
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .tmdb-card {
+      display: grid;
+      grid-template-columns: 74px minmax(0, 1fr);
+      gap: 0.9rem;
+      padding: 0.75rem;
+      border-radius: var(--radius-md);
+      background: #0e1218;
+      border: 1px solid var(--border-subtle);
+      align-items: start;
+    }
+
+    .tmdb-card:hover { border-color: rgba(0, 164, 220, 0.45); }
+
+    .tmdb-thumb {
+      width: 74px;
+      aspect-ratio: 2 / 3;
+      border-radius: 6px;
+      object-fit: cover;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .nfo-preview {
+      background: #090c10;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 0.75rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.76rem;
+      color: #cbe7f6;
+      white-space: pre-wrap;
+      overflow-x: auto;
+      max-height: 220px;
+      margin: 0;
+    }
+
     .toast {
       position: fixed;
       right: 1.25rem;
@@ -1183,6 +1274,68 @@
     </div>
   </dialog>
 
+  <!-- ================= METADATA MANAGER / TMDB IDENTIFY DIALOG ================= -->
+  <dialog id="meta-dialog" class="meta-dialog" aria-label="Kelola Metadata dan Cocokkan TMDB">
+    <div class="meta-shell">
+      <div class="meta-head">
+        <div>
+          <h2 id="meta-dialog-title" style="margin:0; font-size:1.08rem;">Kelola Metadata &amp; TMDB</h2>
+          <div id="meta-dialog-sub" style="font-size:.8rem; color:var(--ink-secondary);">Cocokkan dengan The Movie Database untuk poster HD &amp; cache .nfo lokal</div>
+        </div>
+        <button id="meta-close" class="btn btn-ghost btn-sm" aria-label="Tutup">✕ Tutup</button>
+      </div>
+
+      <div class="meta-tabs" role="tablist">
+        <button id="meta-tab-identify" class="season-tab" role="tab" aria-selected="true">Cocokkan TMDB (Identify)</button>
+        <button id="meta-tab-manual" class="season-tab" role="tab" aria-selected="false">Edit Manual &amp; File .nfo</button>
+      </div>
+
+      <div class="meta-body">
+        <div id="meta-pane-identify" style="display:grid; gap:.9rem;">
+          <form id="meta-search-form" class="row">
+            <input id="meta-q" class="input" style="flex:2; min-width:180px;" placeholder="Judul film / serial (mis. Agak Laen, Spider-Man)" required />
+            <input id="meta-year" class="input" style="width:105px;" placeholder="Tahun" maxlength="4" />
+            <button type="submit" class="btn btn-primary btn-sm">Cari TMDB</button>
+          </form>
+          <div id="meta-search-msg" class="status-text" style="min-height:1em;"></div>
+          <div id="meta-results" class="tmdb-results"></div>
+        </div>
+
+        <div id="meta-pane-manual" hidden style="display:grid; gap:.8rem;">
+          <form id="meta-manual-form" style="display:grid; gap:.7rem;">
+            <div class="field">
+              <label for="meta-ed-title">Judul Tampil</label>
+              <input id="meta-ed-title" class="input" required />
+            </div>
+            <div class="row">
+              <div class="field" style="flex:1; min-width:120px;">
+                <label for="meta-ed-year">Tahun Rilis (opsional)</label>
+                <input id="meta-ed-year" class="input" placeholder="2024" maxlength="4" />
+              </div>
+              <div class="field" style="flex:2; min-width:200px;">
+                <label for="meta-ed-poster">URL Poster Kustom (opsional — akan di-cache lokal)</label>
+                <input id="meta-ed-poster" class="input" placeholder="https://image.tmdb.org/t/p/w500/..." />
+              </div>
+            </div>
+            <div class="field">
+              <label for="meta-ed-overview">Sinopsis / Overview</label>
+              <textarea id="meta-ed-overview" class="textarea" placeholder="Ringkasan cerita..."></textarea>
+            </div>
+            <div class="row">
+              <button type="submit" class="btn btn-primary btn-sm">Simpan Metadata &amp; Buat .nfo</button>
+              <a id="meta-nfo-link" class="btn btn-secondary btn-sm" href="#" download>⬇ Unduh File .nfo</a>
+            </div>
+          </form>
+          <div id="meta-manual-msg" class="status-text"></div>
+          <div id="meta-nfo-wrap" hidden style="display:grid; gap:.4rem;">
+            <strong style="font-size:.82rem; color:var(--ink-secondary);">Pratinjau File .nfo (tersimpan lokal di cache STB):</strong>
+            <pre id="meta-nfo-preview" class="nfo-preview"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
   <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
 
   <script>
@@ -1203,6 +1356,7 @@
       playQueue: [],
       progressTimer: null,
       toastTimer: null,
+      imgBust: 1,
     };
 
     const ICONS = {
@@ -1267,7 +1421,8 @@
     function withToken(url) {
       if (!url) return "";
       const sep = url.includes("?") ? "&" : "?";
-      return `${url}${sep}token=${encodeURIComponent(state.token)}`;
+      const bust = url.includes("/Images/Primary") ? `&v=${state.imgBust}` : "";
+      return `${url}${sep}token=${encodeURIComponent(state.token)}${bust}`;
     }
 
     function streamUrlFor(itemId) {
@@ -1780,7 +1935,7 @@
             <p class="detail-overview">${esc(s.overview || "Serial TV terindeks oleh JellyRust. Pilih season dan episode di bawah untuk mulai memutar.")}</p>
             <div class="row">
               ${firstUnplayed ? `<button id="play-first-ep" class="btn btn-primary">${ICONS.play} Putar ${esc(episodeCode(firstUnplayed) || "Episode 1")}</button>` : ""}
-              ${state.user?.is_admin ? `<button id="refresh-show-art" class="btn btn-secondary btn-sm">Refresh Poster</button>` : ""}
+              ${state.user?.is_admin ? `<button id="manage-show-meta" class="btn btn-secondary btn-sm">✎ Kelola Metadata (TMDB)</button><a class="btn btn-secondary btn-sm" href="${esc(withToken(`/Shows/${encodeURIComponent(s.id)}/Metadata/Nfo`))}" download>⬇ Unduh .nfo</a><button id="refresh-show-art" class="btn btn-ghost btn-sm">Refresh Poster</button>` : ""}
             </div>
           </div>
         </section>
@@ -1796,6 +1951,19 @@
           const idx = allEps.findIndex((e) => e.id === firstUnplayed.id);
           startPlayback(firstUnplayed, firstUnplayed.playback_position_secs > 10, allEps.slice(idx + 1));
         };
+      }
+      if ($("manage-show-meta")) {
+        $("manage-show-meta").onclick = () => openMetadataManager({
+          kind: "tv",
+          id: s.id,
+          title: s.name,
+          overview: s.overview || "",
+          onUpdated: async () => {
+            state.imgBust = Date.now();
+            await refreshCatalog();
+            renderShowDetail(stage, seriesId);
+          },
+        });
       }
       const refBtn = $("refresh-show-art");
       if (refBtn) {
@@ -1905,7 +2073,7 @@
               <button id="btn-play-start" class="btn ${hasResume ? "btn-secondary" : "btn-primary"}">${ICONS.play} ${hasResume ? "Putar dari Awal" : "Putar Sekarang"}</button>
               <button id="btn-toggle-watched" class="btn btn-secondary btn-sm">${item.played ? "Tandai Belum Ditonton" : "Tandai Sudah Ditonton"}</button>
               <button id="btn-copy-stream" class="btn btn-secondary btn-sm">Salin Link VLC</button>
-              ${state.user?.is_admin ? `<button id="btn-refresh-art" class="btn btn-secondary btn-sm">Refresh Poster</button>` : ""}
+              ${state.user?.is_admin ? `<button id="btn-manage-meta" class="btn btn-secondary btn-sm">✎ Kelola Metadata (TMDB)</button><a class="btn btn-secondary btn-sm" href="${esc(withToken(`/Items/${encodeURIComponent(item.id)}/Metadata/Nfo`))}" download>⬇ Unduh .nfo</a><button id="btn-refresh-art" class="btn btn-ghost btn-sm">Refresh Poster</button>` : ""}
             </div>
             ${item.subtitles?.length ? `
               <div style="margin-top:.35rem; font-size:.84rem; color:var(--ink-secondary);">
@@ -1925,6 +2093,20 @@
       if ($("btn-resume")) $("btn-resume").onclick = () => startPlayback(item, true);
       $("btn-play-start").onclick = () => startPlayback(item, false);
       $("btn-copy-stream").onclick = () => copyStreamLink(item.id);
+      if ($("btn-manage-meta")) {
+        $("btn-manage-meta").onclick = () => openMetadataManager({
+          kind: item.kind === "episode" ? "tv" : "movie",
+          targetType: "item",
+          id: item.id,
+          title: item.title,
+          overview: item.overview || "",
+          onUpdated: async () => {
+            state.imgBust = Date.now();
+            await refreshCatalog();
+            renderItemDetail(stage, itemId);
+          },
+        });
+      }
       $("btn-toggle-watched").onclick = async () => {
         await api("/Sessions/Playing/Stopped", {
           method: "POST",
@@ -2008,6 +2190,26 @@
               <a href="/admin" class="btn btn-ghost btn-sm">Ubah Kredensial OAuth / Service Account →</a>
             </div>
             <ul id="adm-gd-folders" class="item-list" hidden></ul>
+          </section>
+
+          <section class="panel-card">
+            <div class="row" style="justify-content:space-between;">
+              <h2>The Movie Database (TMDB) — Metadata &amp; .nfo</h2>
+              <span id="adm-tmdb-badge" class="pill">Memeriksa...</span>
+            </div>
+            <p>Hubungkan API Key gratis dari <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">themoviedb.org/settings/api</a> (mendukung API Key v3 maupun Read Access Token v4) untuk mencocokkan film Indonesia/internasional, mengunduh poster HD ke cache STB, dan membuat file <code>.nfo</code>.</p>
+            <form id="adm-tmdb-form" style="display:grid; gap:.65rem;">
+              <input id="adm-tmdb-key" class="input" type="password" placeholder="Tempel TMDB API Key (v3) atau Read Access Token (v4)" required />
+              <div class="row">
+                <select id="adm-tmdb-lang" class="select" style="flex:1;">
+                  <option value="id-ID">Bahasa Indonesia (id-ID, fallback en-US)</option>
+                  <option value="en-US">English (en-US)</option>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm">Simpan &amp; Verifikasi TMDB</button>
+                <button type="button" id="adm-tmdb-del" class="btn btn-danger btn-sm">Hapus Key</button>
+              </div>
+              <div id="adm-tmdb-msg" class="status-text"></div>
+            </form>
           </section>
 
           <section class="panel-card">
@@ -2128,7 +2330,51 @@
         }
       };
 
+      const loadTmdb = async () => {
+        try {
+          const st = await api("/Integrations/Tmdb");
+          const b = $("adm-tmdb-badge");
+          if (st.configured) {
+            b.textContent = `Aktif (${st.language} · ${st.key_preview || "OK"})`;
+            b.className = "pill ok";
+            $("adm-tmdb-lang").value = st.language || "id-ID";
+          } else {
+            b.textContent = "Belum diset (fallback iTunes/TVMaze)";
+            b.className = "pill";
+          }
+        } catch (e) {
+          $("adm-tmdb-badge").textContent = e.message;
+        }
+      };
+
+      $("adm-tmdb-form").onsubmit = async (e) => {
+        e.preventDefault();
+        $("adm-tmdb-msg").textContent = "Memverifikasi & menyimpan TMDB API Key...";
+        try {
+          const st = await api("/Integrations/Tmdb", {
+            method: "POST",
+            body: JSON.stringify({
+              api_key: $("adm-tmdb-key").value.trim(),
+              language: $("adm-tmdb-lang").value,
+              verify: true,
+            }),
+          });
+          $("adm-tmdb-msg").textContent = `TMDB aktif (${st.language} · ${st.key_preview})!`;
+          $("adm-tmdb-key").value = "";
+          loadTmdb();
+        } catch (err) {
+          $("adm-tmdb-msg").textContent = `Gagal: ${err.message}`;
+        }
+      };
+
+      $("adm-tmdb-del").onclick = async () => {
+        await api("/Integrations/Tmdb", { method: "DELETE" });
+        $("adm-tmdb-msg").textContent = "TMDB API Key dihapus.";
+        loadTmdb();
+      };
+
       loadGd(false);
+      loadTmdb();
       paintLibs();
     }
 
@@ -2146,6 +2392,186 @@
         showToast(`Gagal menghapus library: ${e.message}`);
       }
     }
+
+    /* ================= METADATA MANAGER / TMDB IDENTIFY MODAL ================= */
+    const metaDialog = $("meta-dialog");
+    let metaCtx = null;
+
+    function switchMetaTab(tab) {
+      const isIdentify = tab === "identify";
+      $("meta-tab-identify").setAttribute("aria-selected", String(isIdentify));
+      $("meta-tab-manual").setAttribute("aria-selected", String(!isIdentify));
+      $("meta-pane-identify").hidden = !isIdentify;
+      $("meta-pane-manual").hidden = isIdentify;
+    }
+
+    $("meta-tab-identify").onclick = () => switchMetaTab("identify");
+    $("meta-tab-manual").onclick = () => switchMetaTab("manual");
+    $("meta-close").onclick = () => metaDialog.close();
+    metaDialog.addEventListener("click", (e) => {
+      if (e.target === metaDialog) metaDialog.close();
+    });
+
+    function parseTitleAndYearHint(rawTitle) {
+      const m = String(rawTitle || "").match(/^(.*?)\s*\(?((?:19|20)\d{2})\)?.*$/);
+      if (m && m[1].trim()) return { q: m[1].trim(), year: m[2] };
+      return { q: String(rawTitle || "").trim(), year: "" };
+    }
+
+    function openMetadataManager(ctx) {
+      metaCtx = ctx;
+      const isSeriesTarget = ctx.targetType !== "item" && ctx.kind === "tv";
+      const nfoUrl = withToken(isSeriesTarget
+        ? `/Shows/${encodeURIComponent(ctx.id)}/Metadata/Nfo`
+        : `/Items/${encodeURIComponent(ctx.id)}/Metadata/Nfo`);
+
+      $("meta-dialog-title").textContent = `Kelola Metadata: ${ctx.title}`;
+      const hint = parseTitleAndYearHint(ctx.title);
+      $("meta-q").value = hint.q;
+      $("meta-year").value = hint.year;
+      $("meta-results").innerHTML = "";
+      $("meta-search-msg").textContent = "";
+
+      $("meta-ed-title").value = ctx.title || "";
+      $("meta-ed-year").value = hint.year;
+      $("meta-ed-poster").value = "";
+      $("meta-ed-overview").value = ctx.overview || "";
+      $("meta-nfo-link").href = nfoUrl;
+      $("meta-manual-msg").textContent = "";
+      $("meta-nfo-wrap").hidden = true;
+
+      switchMetaTab("identify");
+      if (!metaDialog.open) metaDialog.showModal();
+      runMetadataSearch();
+    }
+
+    async function runMetadataSearch() {
+      if (!metaCtx) return;
+      const q = $("meta-q").value.trim();
+      const year = $("meta-year").value.trim();
+      if (!q) return;
+
+      $("meta-search-msg").textContent = "Mencari di The Movie Database...";
+      $("meta-results").innerHTML = "";
+      try {
+        const qs = new URLSearchParams({ query: q, kind: metaCtx.kind || "movie" });
+        if (year) qs.set("year", year);
+        const data = await api(`/Metadata/Search?${qs.toString()}`);
+        const list = data.results || [];
+        if (!data.tmdb_configured) {
+          $("meta-search-msg").innerHTML = `TMDB API Key belum diset (menggunakan fallback iTunes/TVMaze). Untuk film Indonesia seperti <em>Agak Laen</em> atau rilisan baru seperti <em>Spider-Man</em>, pasang API Key TMDB gratis di <strong>Dashboard &amp; GDrive</strong>.`;
+        } else {
+          $("meta-search-msg").textContent = list.length
+            ? `Ditemukan ${list.length} kandidat — klik "Terapkan & Simpan .nfo" pada judul yang cocok.`
+            : "Tidak ada hasil. Coba hapus filter tahun atau ubah ejaan judul.";
+        }
+
+        if (!list.length) {
+          $("meta-results").innerHTML = `<div class="empty-state" style="padding:1.25rem;">Belum ada kandidat ditemukan. Anda juga bisa mengisi judul/poster di tab <strong>Edit Manual</strong>.</div>`;
+          return;
+        }
+
+        const isSeriesTarget = metaCtx.targetType !== "item" && metaCtx.kind === "tv";
+        const identifyUrl = isSeriesTarget
+          ? `/Shows/${encodeURIComponent(metaCtx.id)}/Metadata/Identify`
+          : `/Items/${encodeURIComponent(metaCtx.id)}/Metadata/Identify`;
+
+        list.forEach((cand) => {
+          const card = document.createElement("article");
+          card.className = "tmdb-card";
+          card.innerHTML = `
+            ${cand.poster_url
+              ? `<img class="tmdb-thumb" src="${esc(cand.poster_url)}" alt="${esc(cand.title)}" loading="lazy" />`
+              : `<div class="tmdb-thumb" style="display:grid;place-items:center;font-size:.7rem;color:var(--ink-muted);">No Poster</div>`}
+            <div style="display:grid; gap:.35rem; min-width:0;">
+              <div class="row" style="justify-content:space-between;">
+                <strong style="font-size:.95rem;">${esc(cand.title)}${cand.year ? ` (${esc(cand.year)})` : ""}</strong>
+                <div class="row" style="gap:.35rem;">
+                  <span class="pill accent">${esc(cand.provider.toUpperCase())}</span>
+                  ${cand.rating ? `<span class="pill">★ ${Number(cand.rating).toFixed(1)}</span>` : ""}
+                </div>
+              </div>
+              <p style="margin:0; font-size:.82rem; color:var(--ink-secondary); display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;">
+                ${esc(cand.overview || "Sinopsis belum tersedia.")}
+              </p>
+              <div class="row" style="margin-top:.2rem;">
+                <button type="button" class="btn btn-primary btn-sm" data-apply>Terapkan, Cache Poster &amp; Buat .nfo</button>
+              </div>
+            </div>
+          `;
+          const applyBtn = card.querySelector("[data-apply]");
+          applyBtn.onclick = async () => {
+            applyBtn.disabled = true;
+            applyBtn.textContent = "Menyimpan poster & .nfo...";
+            try {
+              const res = await api(identifyUrl, {
+                method: "POST",
+                body: JSON.stringify({
+                  provider: cand.provider,
+                  external_id: cand.external_id,
+                  title: cand.title,
+                  original_title: cand.original_title,
+                  year: cand.year,
+                  overview: cand.overview,
+                  poster_url: cand.poster_url,
+                  rating: cand.rating,
+                  save_nfo: true,
+                }),
+              });
+              $("meta-ed-title").value = res.title;
+              $("meta-ed-overview").value = res.overview || "";
+              $("meta-nfo-link").href = withToken(res.nfo_download_url);
+              $("meta-nfo-preview").textContent = res.nfo_xml;
+              $("meta-nfo-wrap").hidden = false;
+              $("meta-manual-msg").textContent = `Metadata "${res.title}" tersimpan! Poster di-cache lokal di STB & file .nfo siap diunduh.`;
+              switchMetaTab("manual");
+              showToast(`Metadata "${res.title}" diperbarui & .nfo dibuat!`);
+              if (metaCtx.onUpdated) await metaCtx.onUpdated(res);
+            } catch (err) {
+              showToast(`Gagal menerapkan metadata: ${err.message}`);
+              applyBtn.disabled = false;
+              applyBtn.textContent = "Terapkan, Cache Poster & Buat .nfo";
+            }
+          };
+          $("meta-results").appendChild(card);
+        });
+      } catch (err) {
+        $("meta-search-msg").textContent = `Gagal mencari: ${err.message}`;
+      }
+    }
+
+    $("meta-search-form").onsubmit = (e) => { e.preventDefault(); runMetadataSearch(); };
+
+    $("meta-manual-form").onsubmit = async (e) => {
+      e.preventDefault();
+      if (!metaCtx) return;
+      const isSeriesTarget = metaCtx.targetType !== "item" && metaCtx.kind === "tv";
+      const putUrl = isSeriesTarget
+        ? `/Shows/${encodeURIComponent(metaCtx.id)}/Metadata`
+        : `/Items/${encodeURIComponent(metaCtx.id)}/Metadata`;
+
+      $("meta-manual-msg").textContent = "Menyimpan metadata & membuat file .nfo...";
+      try {
+        const res = await api(putUrl, {
+          method: "PUT",
+          body: JSON.stringify({
+            title: $("meta-ed-title").value.trim(),
+            year: $("meta-ed-year").value.trim() || null,
+            overview: $("meta-ed-overview").value.trim() || null,
+            poster_url: $("meta-ed-poster").value.trim() || null,
+            save_nfo: true,
+          }),
+        });
+        $("meta-nfo-link").href = withToken(res.nfo_download_url);
+        $("meta-nfo-preview").textContent = res.nfo_xml;
+        $("meta-nfo-wrap").hidden = false;
+        $("meta-manual-msg").textContent = `Berhasil disimpan! Poster ${res.poster_cached_locally ? "di-cache lokal di STB" : "dipertahankan"} & file .nfo siap diunduh.`;
+        showToast(`Metadata "${res.title}" berhasil disimpan.`);
+        if (metaCtx.onUpdated) await metaCtx.onUpdated(res);
+      } catch (err) {
+        $("meta-manual-msg").textContent = `Gagal: ${err.message}`;
+      }
+    };
 
     /* ================= FULLSCREEN VIDEO PLAYER ================= */
     const playerDialog = $("player-dialog");

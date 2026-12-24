@@ -605,17 +605,15 @@ pub async fn scan_gdrive_library(
                     .fetch_optional(pool)
                     .await?
                     .and_then(|(p,)| p);
-                    let has_existing_poster = if cand.series_folder_poster_id.is_some() {
-                        existing_series_poster
-                            .as_deref()
-                            .map(|p| p.contains("_drive_poster") && Path::new(p).is_file())
-                            .unwrap_or(false)
-                    } else {
-                        existing_series_poster
-                            .as_deref()
-                            .map(|p| Path::new(p).is_file())
-                            .unwrap_or(false)
-                    };
+                    let has_existing_poster = existing_series_poster
+                        .as_deref()
+                        .map(|p| {
+                            Path::new(p).is_file()
+                                && (p.contains("_metadata")
+                                    || cand.series_folder_poster_id.is_none()
+                                    || p.contains("_drive_poster"))
+                        })
+                        .unwrap_or(false);
 
                     // Extract overview from Drive `tvshow.nfo` if present.
                     let nfo_overview = if let Some(nfo_id) = &cand.series_folder_nfo_id {
@@ -725,10 +723,16 @@ pub async fn scan_gdrive_library(
         let (item_id, had_poster, had_overview) =
             if let Some((id, poster_path, overview)) = existing {
                 updated_items += 1;
+                let is_user_identified = poster_path
+                    .as_deref()
+                    .map(|p| p.contains("_metadata") && Path::new(p).is_file())
+                    .unwrap_or(false);
                 sqlx::query(
                     r#"
                     UPDATE media_items
-                    SET library_id = ?, title = ?, kind = ?, container = ?, size_bytes = ?,
+                    SET library_id = ?,
+                        title = CASE WHEN ? THEN title ELSE ? END,
+                        kind = ?, container = ?, size_bytes = ?,
                         duration_secs = COALESCE(?, duration_secs),
                         width = COALESCE(?, width),
                         height = COALESCE(?, height),
@@ -738,6 +742,7 @@ pub async fn scan_gdrive_library(
                     "#,
                 )
                 .bind(library_id)
+                .bind(is_user_identified)
                 .bind(&cand.clean_title)
                 .bind(cand.kind.as_str())
                 .bind(&cand.container)
@@ -754,18 +759,15 @@ pub async fn scan_gdrive_library(
                 .bind(&id)
                 .execute(pool)
                 .await?;
-                let has_drive_poster = poster_path
+                let poster_ok = poster_path
                     .as_deref()
-                    .map(|p| p.contains("_drive_poster") && Path::new(p).is_file())
+                    .map(|p| {
+                        Path::new(p).is_file()
+                            && (p.contains("_metadata")
+                                || cand.sidecar_poster_id.is_none()
+                                || p.contains("_drive_poster"))
+                    })
                     .unwrap_or(false);
-                let poster_ok = if cand.sidecar_poster_id.is_some() {
-                    has_drive_poster
-                } else {
-                    poster_path
-                        .as_deref()
-                        .map(|p| Path::new(p).is_file())
-                        .unwrap_or(false)
-                };
                 (id, poster_ok, overview.is_some())
             } else {
                 added_items += 1;

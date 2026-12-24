@@ -3,13 +3,14 @@ pub mod gdrive;
 pub mod images;
 pub mod items;
 pub mod libraries;
+pub mod metadata;
 pub mod playback;
 pub mod shows;
 pub mod streaming;
 pub mod system;
 
 use axum::{
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Router,
 };
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
@@ -48,6 +49,35 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/Integrations/GoogleDrive/Folders",
             get(gdrive::list_folders),
+        )
+        // TMDB Integration & Metadata Manager (Identify + Manual Edit + .nfo Download)
+        .route(
+            "/Integrations/Tmdb",
+            get(metadata::get_tmdb_status)
+                .post(metadata::configure_tmdb)
+                .delete(metadata::disconnect_tmdb),
+        )
+        .route("/Metadata/Search", get(metadata::search_metadata))
+        .route(
+            "/Items/:id/Metadata",
+            put(metadata::update_item_metadata_manual),
+        )
+        .route(
+            "/Items/:id/Metadata/Identify",
+            post(metadata::identify_item_metadata),
+        )
+        .route("/Items/:id/Metadata/Nfo", get(metadata::download_item_nfo))
+        .route(
+            "/Shows/:id/Metadata",
+            put(metadata::update_series_metadata_manual),
+        )
+        .route(
+            "/Shows/:id/Metadata/Identify",
+            post(metadata::identify_series_metadata),
+        )
+        .route(
+            "/Shows/:id/Metadata/Nfo",
+            get(metadata::download_series_nfo),
         )
         // Libraries & Media Scanning (Local + Native Google Drive)
         .route(

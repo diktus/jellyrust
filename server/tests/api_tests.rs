@@ -875,5 +875,247 @@ async fn delete_library_and_relink_same_folder() {
     assert_eq!(missing_resp.status(), StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn tmdb_config_identify_manual_edit_and_nfo_download() {
+    let media_dir = tempfile::tempdir().unwrap();
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+
+    tokio::fs::write(media_dir.path().join("Agak.Laen.mp4"), b"0123456789ABCDEF")
+        .await
+        .unwrap();
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test Metadata Manager".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // Register admin
+    let reg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "admin".into(),
+                        password: "password123".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // 1. Configure TMDB key (without live network verification) and verify persistence
+    let tmdb_post = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Integrations/Tmdb")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "api_key": "tmdb_test_key_1234567890",
+                        "language": "id-ID",
+                        "verify": false
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tmdb_post.status(), StatusCode::OK);
+    let tmdb_st: serde_json::Value =
+        serde_json::from_slice(&tmdb_post.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(tmdb_st["configured"], true);
+    assert_eq!(tmdb_st["language"], "id-ID");
+
+    // 2. Create & scan Movies library
+    let lib_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Libraries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::to_vec(&CreateLibraryRequest {
+                        name: "Movies".into(),
+                        path: media_dir.path().to_string_lossy().to_string(),
+                        kind: LibraryKind::Movies,
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let lib: LibraryDto =
+        serde_json::from_slice(&lib_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+
+    let _ = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Libraries/{}/Scan", lib.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let items_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Items")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let items: ItemsResponse =
+        serde_json::from_slice(&items_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let item_id = &items.items[0].id;
+
+    // 3. Identify metadata (using offline payload without remote TMDB fetch)
+    let id_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Items/{item_id}/Metadata/Identify"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "provider": "manual",
+                        "external_id": "1156593",
+                        "title": "Agak Laen",
+                        "year": "2024",
+                        "overview": "Empat sekawan mengelola wahana rumah hantu di pasar malam.",
+                        "rating": 7.6,
+                        "genres": ["Comedy", "Horror"],
+                        "save_nfo": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(id_resp.status(), StatusCode::OK);
+    let updated: serde_json::Value =
+        serde_json::from_slice(&id_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(updated["title"], "Agak Laen (2024)");
+    assert_eq!(updated["nfo_cached_locally"], true);
+    assert!(updated["nfo_xml"].as_str().unwrap().contains("<title>Agak Laen (2024)</title>"));
+
+    // 4. Download generated .nfo file via GET /Items/:id/Metadata/Nfo
+    let nfo_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/Items/{item_id}/Metadata/Nfo?token={}", auth.access_token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(nfo_resp.status(), StatusCode::OK);
+    assert_eq!(
+        nfo_resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/xml; charset=utf-8"
+    );
+    let nfo_body = String::from_utf8(
+        nfo_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(nfo_body.contains("<movie>"));
+    assert!(nfo_body.contains("<title>Agak Laen (2024)</title>"));
+    assert!(nfo_body.contains("Empat sekawan mengelola wahana rumah hantu"));
+
+    // 5. Manual metadata edit via PUT /Items/:id/Metadata
+    let put_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/Items/{item_id}/Metadata"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "title": "Agak Laen (2024) Director Cut",
+                        "overview": "Sinopsis terbaru yang diedit manual.",
+                        "save_nfo": true
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(put_resp.status(), StatusCode::OK);
+    let put_json: serde_json::Value =
+        serde_json::from_slice(&put_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(put_json["title"], "Agak Laen (2024) Director Cut");
+
+    // 6. Clean disconnect TMDB config
+    let del_tmdb = app
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/Integrations/Tmdb")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(del_tmdb.status(), StatusCode::OK);
+    let st_after: serde_json::Value =
+        serde_json::from_slice(&del_tmdb.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(st_after["configured"], false);
+}
+
+
 
 
