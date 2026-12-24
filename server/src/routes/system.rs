@@ -10,8 +10,19 @@ use serde_json::{json, Value};
 use crate::state::AppState;
 
 const LANDING_HTML: &str = include_str!("landing.html");
+const WEB_PLAYER_HTML: &str = include_str!("web_player.html");
 
-/// Root handler (`GET /`): serves the lightweight STB setup/status page for browsers,
+/// Serves the full Jellyfin-style embedded WebUI player (`/web`, `/player`, and browser `GET /`).
+pub async fn web_player() -> Html<&'static str> {
+    Html(WEB_PLAYER_HTML)
+}
+
+/// Serves the lightweight STB admin/Google Drive setup page (`/admin`).
+pub async fn admin_page() -> Html<&'static str> {
+    Html(LANDING_HTML)
+}
+
+/// Root handler (`GET /`): serves the Jellyfin-style WebUI player for browsers,
 /// or a clean JSON status payload for CLI/API clients like `curl`.
 pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let wants_html = headers
@@ -21,7 +32,7 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
         .unwrap_or(false);
 
     if wants_html {
-        return Html(LANDING_HTML).into_response();
+        return Html(WEB_PLAYER_HTML).into_response();
     }
 
     Json(json!({
@@ -31,7 +42,12 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
         "status": "ok",
         "mode": if state.config.transcoding_enabled { "direct-play+transcode" } else { "direct-play-only" },
         "transcoding_enabled": state.config.transcoding_enabled,
+        "web_ui": "/web",
+        "admin_ui": "/admin",
         "endpoints": [
+            "/web",
+            "/player",
+            "/admin",
             "/health",
             "/System/Info/Public",
             "/Users/Register",

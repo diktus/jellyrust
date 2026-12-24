@@ -35,7 +35,10 @@
 <body>
   <main>
     <section class="card">
-      <h1>JellyRust Server <span class="badge" id="mode-badge">Direct Play Only</span></h1>
+      <div class="row" style="justify-content:space-between;">
+        <h1>JellyRust Server <span class="badge" id="mode-badge">Direct Play Only</span></h1>
+        <a href="/web" style="text-decoration:none; background:var(--accent); color:#141008; padding:.45rem .85rem; border-radius:8px; font-weight:700; font-size:.86rem;">▶ Buka Web Player</a>
+      </div>
       <p id="server-info">Memuat status server...</p>
     </section>
 
@@ -131,7 +134,7 @@
   </main>
 
   <script>
-    let token = "";
+    let token = localStorage.getItem("jellyrust_token") || "";
     const $ = (id) => document.getElementById(id);
     const authHeaders = (json = false) => json
       ? { "Content-Type": "application/json", Authorization: `Bearer ${token}` }
@@ -142,6 +145,20 @@
       const d = await r.json();
       $("server-info").textContent = `${d.server_name} v${d.version} · ID: ${d.id} · ffprobe: ${d.ffprobe_available ? "aktif" : "fallback"}`;
       $("mode-badge").textContent = d.transcoding_enabled ? "Direct Play + Transcode" : "Direct Play Only (STB 1GB)";
+      if (token) {
+        const me = await fetch("/Users/Me", { headers: authHeaders() });
+        if (me.ok) {
+          const u = await me.json();
+          $("auth-msg").textContent = `Masuk sebagai ${u.username}${u.is_admin ? " (Admin)" : ""}.`;
+          $("gdrive-card").hidden = false;
+          $("lib-card").hidden = false;
+          loadGDriveStatus(false);
+          loadLibs();
+        } else {
+          token = "";
+          localStorage.removeItem("jellyrust_token");
+        }
+      }
     }
 
     async function doAuth(endpoint) {
@@ -154,6 +171,7 @@
       const d = await r.json();
       if (!r.ok) { $("auth-msg").textContent = d.message || "Gagal"; return; }
       token = d.access_token;
+      localStorage.setItem("jellyrust_token", token);
       $("auth-msg").textContent = `Berhasil masuk sebagai ${d.user.username}${d.user.is_admin ? " (Admin)" : ""}.`;
       $("gdrive-card").hidden = false;
       $("lib-card").hidden = false;

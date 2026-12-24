@@ -87,7 +87,7 @@ async fn end_to_end_auth_scan_range_stream_subtitle_and_progress() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html_body.contains("JellyRust Server"));
+    assert!(html_body.contains("JellyRust — Media Player"));
 
     let info_resp = app
         .clone()
@@ -608,4 +608,101 @@ async fn google_drive_config_and_library_uri_normalization() {
         serde_json::from_slice(&del_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
     assert!(!st3.configured);
 }
+
+#[tokio::test]
+async fn webui_player_and_admin_routes() {
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test JellyRust STB".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // CLI/curl GET / still returns JSON status payload
+    let json_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/")
+                .header(header::ACCEPT, "*/*")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(json_resp.status(), StatusCode::OK);
+    let json_val: serde_json::Value =
+        serde_json::from_slice(&json_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(json_val["service"], "jellyrust-server");
+    assert_eq!(json_val["web_ui"], "/web");
+
+    // Browser GET /, /web, /player all return the embedded Jellyfin-style WebUI HTML
+    for uri in ["/", "/web", "/player"] {
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri(uri)
+                    .header(header::ACCEPT, "text/html")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {uri}");
+        let html = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("JellyRust — Media Player"));
+        assert!(html.contains("player-dialog"));
+    }
+
+    // /admin serves the lightweight STB setup page
+    let admin_resp = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/admin")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_resp.status(), StatusCode::OK);
+    let admin_html = String::from_utf8(
+        admin_resp
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(admin_html.contains("JellyRust STB Server"));
+    assert!(admin_html.contains("/web"));
+}
+
 

@@ -1,0 +1,2397 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="description" content="JellyRust Web Player — Streaming Direct Play untuk Movie dan Serial TV dari Armbian STB dan Google Drive." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300a4dc'/%3E%3Cpath d='M12 8.5v15l12-7.5z' fill='%2303131b'/%3E%3C/svg%3E" />
+  <title>JellyRust — Media Player</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-canvas: #0c0e12;
+      --bg-surface: #141820;
+      --bg-surface-2: #1c222d;
+      --bg-elevated: #232a37;
+      --bg-glass: rgba(12, 14, 18, 0.82);
+      --border-subtle: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.16);
+      --ink-primary: #f3f6fa;
+      --ink-secondary: #a4b0c2;
+      --ink-muted: #707d92;
+      --accent: #00a4dc;
+      --accent-hover: #24b8ec;
+      --accent-soft: rgba(0, 164, 220, 0.16);
+      --accent-ink: #04131a;
+      --ok: #38c97a;
+      --ok-soft: rgba(56, 201, 122, 0.15);
+      --warn: #e5a93c;
+      --danger: #e85d5d;
+      --sidebar-w: 248px;
+      --topbar-h: 64px;
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 18px;
+      --shadow-card: 0 10px 28px rgba(0, 0, 0, 0.42);
+      --shadow-overlay: 0 24px 60px rgba(0, 0, 0, 0.72);
+      --scrollbar-track: #0f1217;
+      --scrollbar-thumb: #313b4d;
+      accent-color: var(--accent);
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+
+    @supports not (scrollbar-color: auto) {
+      * { scrollbar-width: auto; }
+      ::-webkit-scrollbar { width: 10px; height: 10px; }
+      ::-webkit-scrollbar-track { background: var(--scrollbar-track); }
+      ::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: 999px; }
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg-canvas);
+      color: var(--ink-primary);
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      line-height: 1.45;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    [hidden] { display: none !important; }
+
+    /* ================= AUTH VIEW ================= */
+    .auth-screen {
+      min-height: 100svh;
+      display: grid;
+      place-items: center;
+      padding: 1.5rem;
+      background:
+        radial-gradient(ellipse 80% 55% at 50% 0%, rgba(0, 164, 220, 0.16), transparent 65%),
+        var(--bg-canvas);
+    }
+
+    .auth-card {
+      width: min(420px, 100%);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 2rem;
+      box-shadow: var(--shadow-overlay);
+      display: grid;
+      gap: 1.25rem;
+    }
+
+    .brand-lockup {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.7rem;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      font-size: 1.28rem;
+      color: var(--ink-primary);
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #00c4ff, #0077b6);
+      display: grid;
+      place-items: center;
+      color: #03131b;
+      flex-shrink: 0;
+      box-shadow: 0 4px 14px rgba(0, 164, 220, 0.35);
+    }
+
+    .auth-meta {
+      font-size: 0.88rem;
+      color: var(--ink-secondary);
+      margin: 0;
+    }
+
+    .field {
+      display: grid;
+      gap: 0.4rem;
+    }
+
+    .field label {
+      font-size: 0.84rem;
+      font-weight: 600;
+      color: var(--ink-secondary);
+    }
+
+    .input, .select, .textarea {
+      width: 100%;
+      padding: 0.72rem 0.9rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: #0e1117;
+      color: var(--ink-primary);
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .input:focus, .select:focus, .textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    .textarea {
+      min-height: 96px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.82rem;
+      resize: vertical;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      padding: 0.68rem 1.15rem;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      font-weight: 600;
+      font-size: 0.92rem;
+      transition: background 0.15s ease, transform 0.12s ease, border-color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn:active { transform: scale(0.98); }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+
+    .btn-secondary {
+      background: var(--bg-elevated);
+      color: var(--ink-primary);
+      border-color: var(--border-subtle);
+    }
+    .btn-secondary:hover { background: #2c3545; border-color: var(--border-strong); }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--ink-secondary);
+    }
+    .btn-ghost:hover { background: rgba(255, 255, 255, 0.07); color: var(--ink-primary); }
+
+    .btn-sm { padding: 0.42rem 0.78rem; font-size: 0.82rem; }
+    .btn-icon { width: 40px; height: 40px; padding: 0; border-radius: 999px; }
+
+    .status-text {
+      font-size: 0.88rem;
+      color: var(--accent);
+      min-height: 1.25em;
+      word-break: break-word;
+    }
+    .status-text.err { color: var(--danger); }
+    .status-text.ok { color: var(--ok); }
+
+    /* ================= APP SHELL ================= */
+    .app-shell {
+      display: grid;
+      grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+      min-height: 100svh;
+    }
+
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100svh;
+      background: #101319;
+      border-right: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      padding: 1rem 0.75rem;
+      overflow-y: auto;
+      z-index: 20;
+    }
+
+    .sidebar-brand {
+      padding: 0.35rem 0.65rem 1.15rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .nav-group-label {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-muted);
+      padding: 1rem 0.75rem 0.4rem;
+      font-weight: 700;
+    }
+
+    .nav-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 0.2rem;
+    }
+
+    .nav-item {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      padding: 0.62rem 0.8rem;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--ink-secondary);
+      font-size: 0.92rem;
+      font-weight: 500;
+      text-align: left;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+
+    .nav-item:hover { background: rgba(255, 255, 255, 0.06); color: var(--ink-primary); }
+    .nav-item[aria-current="page"] {
+      background: var(--accent-soft);
+      color: var(--accent-hover);
+      font-weight: 600;
+    }
+
+    .nav-count {
+      margin-left: auto;
+      font-size: 0.74rem;
+      color: var(--ink-muted);
+      background: rgba(255, 255, 255, 0.05);
+      padding: 0.1rem 0.45rem;
+      border-radius: 999px;
+    }
+
+    .sidebar-footer {
+      margin-top: auto;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border-subtle);
+      display: grid;
+      gap: 0.4rem;
+      font-size: 0.78rem;
+      color: var(--ink-muted);
+      padding-inline: 0.65rem;
+    }
+
+    /* ================= MOBILE NAVIGATION DRAWER (<dialog>) ================= */
+    .Drawer {
+      --drawer-width: min(19rem, 82dvw, 100dvw - 24px);
+      --drawer-backdrop: 0;
+      inset: 0;
+      width: auto;
+      height: auto;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: 0;
+      overflow: visible;
+    }
+
+    .Drawer::backdrop {
+      background: #000;
+      opacity: calc(var(--drawer-backdrop) * 0.65);
+    }
+
+    .Drawer-scroller {
+      position: relative;
+      display: grid;
+      grid-template-columns: var(--drawer-width) 100%;
+      overflow-x: scroll;
+      overscroll-behavior: none;
+      scrollbar-width: none;
+      scroll-snap-type: x mandatory;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .Drawer-scroller { scroll-behavior: smooth; }
+    }
+
+    .Drawer-scroller::after {
+      content: "";
+      scroll-snap-align: end;
+      scroll-initial-target: nearest;
+    }
+
+    .Drawer-sheet {
+      display: flex;
+      flex-direction: column;
+      height: 100svh;
+      background: #101319;
+      border-right: 1px solid var(--border-subtle);
+      color: var(--ink-primary);
+      overflow-y: auto;
+      scroll-snap-align: start;
+      padding: 1rem 0.75rem;
+    }
+
+    @supports (animation-timeline: scroll()) {
+      .Drawer {
+        timeline-scope: --drawer-fade;
+        animation: fade-drawer-backdrop linear both;
+        animation-timeline: --drawer-fade;
+      }
+      .Drawer-scroller { scroll-timeline: --drawer-fade x; }
+      @property --drawer-backdrop {
+        syntax: '<number>';
+        inherits: true;
+        initial-value: 0;
+      }
+      @keyframes fade-drawer-backdrop {
+        0% { --drawer-backdrop: 1; }
+        100% { --drawer-backdrop: 0; }
+      }
+    }
+
+    /* ================= MAIN CONTENT & TOPBAR ================= */
+    .main-col {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      height: var(--topbar-h);
+      padding: 0 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 0.9rem;
+      background: var(--bg-glass);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border-subtle);
+      z-index: 15;
+    }
+
+    .mobile-menu-btn { display: none; }
+
+    .search-box {
+      position: relative;
+      flex: 1;
+      max-width: 440px;
+    }
+
+    .search-box svg {
+      position: absolute;
+      left: 0.8rem;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--ink-muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      padding: 0.56rem 0.9rem 0.56rem 2.45rem;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--ink-primary);
+      font-size: 0.9rem;
+      outline: none;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .search-input:focus {
+      background: #141923;
+      border-color: var(--accent);
+    }
+
+    .topbar-right {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+    }
+
+    .user-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.3rem 0.7rem 0.3rem 0.35rem;
+      border-radius: 999px;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+      font-size: 0.84rem;
+      font-weight: 600;
+    }
+
+    .user-avatar {
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      background: var(--accent);
+      color: var(--accent-ink);
+      display: grid;
+      place-items: center;
+      font-size: 0.78rem;
+      font-weight: 800;
+      text-transform: uppercase;
+    }
+
+    .content-stage {
+      padding: 1.5rem 1.75rem 3.5rem;
+      display: grid;
+      gap: 2rem;
+    }
+
+    /* ================= HERO SPOTLIGHT ================= */
+    .hero {
+      position: relative;
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      min-height: 320px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      display: grid;
+      align-items: end;
+      box-shadow: var(--shadow-card);
+    }
+
+    .hero-backdrop {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 22%;
+      filter: brightness(0.65) saturate(1.08);
+      transform: scale(1.02);
+    }
+
+    .hero-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(90deg, rgba(12, 14, 18, 0.96) 0%, rgba(12, 14, 18, 0.76) 48%, rgba(12, 14, 18, 0.25) 100%),
+        linear-gradient(0deg, rgba(12, 14, 18, 0.94) 0%, transparent 55%);
+    }
+
+    .hero-body {
+      position: relative;
+      z-index: 2;
+      padding: 2rem 2.2rem;
+      max-width: 660px;
+      display: grid;
+      gap: 0.75rem;
+    }
+
+    .hero-eyebrow {
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      font-weight: 700;
+      color: var(--accent-hover);
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: clamp(1.55rem, 3vw, 2.35rem);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+    }
+
+    .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.82rem;
+      color: var(--ink-secondary);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.28rem;
+      padding: 0.18rem 0.56rem;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+    }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); border-color: rgba(56, 201, 122, 0.35); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent-hover); border-color: rgba(0, 164, 220, 0.35); }
+
+    .hero-overview {
+      margin: 0;
+      color: var(--ink-secondary);
+      font-size: 0.93rem;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-top: 0.3rem;
+    }
+
+    /* ================= SECTIONS & SHELVES ================= */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 0.85rem;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: 1.18rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+    }
+
+    .shelf-wrap { position: relative; }
+
+    .shelf-row {
+      display: flex;
+      gap: 1rem;
+      overflow-x: auto;
+      padding: 0.25rem 0.15rem 0.75rem;
+      scroll-snap-type: x proximity;
+      scrollbar-width: thin;
+    }
+
+    .poster-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(162px, 1fr));
+      gap: 1.15rem;
+    }
+
+    .resume-card {
+      flex: 0 0 278px;
+      scroll-snap-align: start;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .resume-card:hover {
+      transform: translateY(-3px);
+      border-color: var(--border-strong);
+      box-shadow: var(--shadow-card);
+    }
+
+    .resume-thumb {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      background: #171d27;
+      overflow: hidden;
+    }
+
+    .poster-card {
+      flex: 0 0 164px;
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      cursor: pointer;
+      min-width: 0;
+    }
+
+    .poster-grid .poster-card { flex: unset; width: 100%; }
+
+    .poster-art {
+      position: relative;
+      aspect-ratio: 2 / 3;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.32);
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .poster-card:hover .poster-art {
+      transform: translateY(-4px);
+      border-color: rgba(0, 164, 220, 0.6);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+    }
+
+    .poster-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .poster-fallback {
+      width: 100%;
+      height: 100%;
+      padding: 1rem;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      background:
+        radial-gradient(circle at 25% 18%, rgba(0, 164, 220, 0.24), transparent 55%),
+        linear-gradient(160deg, #1b2230 0%, #10141c 100%);
+    }
+
+    .poster-fallback-title {
+      font-weight: 700;
+      font-size: 0.94rem;
+      line-height: 1.25;
+      color: var(--ink-primary);
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .poster-fallback-kind {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent-hover);
+      margin-bottom: 0.35rem;
+      font-weight: 700;
+    }
+
+    .play-hover {
+      position: absolute;
+      inset: 0;
+      background: rgba(8, 10, 14, 0.45);
+      display: grid;
+      place-items: center;
+      opacity: 0;
+      transition: opacity 0.16s ease;
+    }
+
+    .poster-card:hover .play-hover,
+    .resume-card:hover .play-hover,
+    .episode-row:hover .play-hover { opacity: 1; }
+
+    .play-fab {
+      width: 50px;
+      height: 50px;
+      border-radius: 999px;
+      background: rgba(0, 164, 220, 0.94);
+      color: #03131b;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    .card-badge-top {
+      position: absolute;
+      top: 0.5rem;
+      right: 0.5rem;
+      background: rgba(12, 14, 18, 0.84);
+      color: var(--ink-primary);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 0.18rem 0.48rem;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .card-badge-top.watched {
+      background: rgba(56, 201, 122, 0.92);
+      color: #05180d;
+      border-color: transparent;
+    }
+
+    .progress-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 4px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+    }
+
+    .card-meta {
+      padding: 0 0.15rem;
+      display: grid;
+      gap: 0.12rem;
+    }
+    .resume-card .card-meta { padding: 0.72rem 0.85rem; }
+
+    .card-title {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--ink-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-sub {
+      font-size: 0.78rem;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ================= SERIES / ITEM DETAIL VIEW ================= */
+    .detail-hero {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 1.75rem;
+      align-items: start;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 1.5rem;
+    }
+
+    .detail-poster {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: var(--bg-surface-2);
+      border: 1px solid var(--border-subtle);
+      box-shadow: var(--shadow-card);
+    }
+
+    .detail-info { display: grid; gap: 0.85rem; align-content: start; }
+    .detail-title { margin: 0; font-size: clamp(1.4rem, 2.5vw, 2rem); font-weight: 800; letter-spacing: -0.02em; }
+    .detail-overview { margin: 0; color: var(--ink-secondary); max-width: 72ch; font-size: 0.94rem; }
+
+    .season-tabs {
+      display: flex;
+      gap: 0.5rem;
+      flex-wrap: wrap;
+      margin-bottom: 1rem;
+    }
+
+    .season-tab {
+      padding: 0.5rem 0.95rem;
+      border-radius: 999px;
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-surface);
+      color: var(--ink-secondary);
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .season-tab:hover { border-color: var(--border-strong); color: var(--ink-primary); }
+    .season-tab[aria-selected="true"] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+    }
+
+    .episode-list { display: grid; gap: 0.75rem; }
+
+    .episode-row {
+      display: grid;
+      grid-template-columns: 184px minmax(0, 1fr) auto;
+      gap: 1rem;
+      align-items: center;
+      padding: 0.7rem;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      cursor: pointer;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+
+    .episode-row:hover {
+      background: var(--bg-surface-2);
+      border-color: rgba(0, 164, 220, 0.45);
+    }
+
+    .episode-thumb {
+      position: relative;
+      aspect-ratio: 16 / 9;
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      background: #171d28;
+    }
+
+    .episode-num {
+      font-size: 0.76rem;
+      font-weight: 700;
+      color: var(--accent-hover);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .episode-name {
+      font-size: 0.98rem;
+      font-weight: 700;
+      margin: 0.15rem 0 0.25rem;
+    }
+
+    /* ================= FULLSCREEN VIDEO PLAYER DIALOG ================= */
+    .player-dialog {
+      inset: 0;
+      width: 100dvw;
+      height: 100dvh;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      background: #000;
+      color: #fff;
+      overflow: hidden;
+    }
+
+    .player-dialog::backdrop { background: rgba(0, 0, 0, 0.92); }
+
+    .player-shell {
+      height: 100%;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      background: #000;
+      overflow: hidden;
+    }
+
+    .player-header {
+      display: flex;
+      align-items: center;
+      gap: 0.85rem;
+      padding: 0.75rem 1.25rem;
+      background: linear-gradient(180deg, rgba(8, 10, 14, 0.94), rgba(8, 10, 14, 0.72));
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .player-title-wrap { min-width: 0; flex: 1; }
+    .player-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .player-sub {
+      font-size: 0.78rem;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .player-stage {
+      position: relative;
+      min-height: 0;
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      background: #000;
+    }
+
+    .player-video {
+      width: 100%;
+      height: 100%;
+      min-height: 0;
+      max-height: 100%;
+      background: #000;
+      outline: none;
+    }
+
+    .player-error {
+      position: absolute;
+      inset: auto 1.25rem 1.25rem 1.25rem;
+      background: rgba(20, 24, 32, 0.96);
+      border: 1px solid rgba(232, 93, 93, 0.5);
+      border-radius: var(--radius-md);
+      padding: 1rem 1.2rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      z-index: 4;
+    }
+
+    .player-footer {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.65rem 1.25rem;
+      background: #0c0f14;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 0.82rem;
+      color: var(--ink-secondary);
+    }
+
+    /* ================= ADMIN DASHBOARD PANEL ================= */
+    .admin-grid {
+      display: grid;
+      gap: 1.25rem;
+      max-width: 860px;
+    }
+
+    .panel-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      padding: 1.35rem 1.5rem;
+      display: grid;
+      gap: 0.85rem;
+    }
+
+    .panel-card h2 { margin: 0; font-size: 1.08rem; }
+    .panel-card p { margin: 0; font-size: 0.88rem; color: var(--ink-secondary); }
+
+    .row { display: flex; gap: 0.6rem; flex-wrap: wrap; align-items: center; }
+
+    .item-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 0.5rem;
+    }
+
+    .item-list li {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+      padding: 0.65rem 0.85rem;
+      border-radius: var(--radius-sm);
+      background: #0e1218;
+      border: 1px solid var(--border-subtle);
+      font-size: 0.88rem;
+    }
+
+    code {
+      background: #0a0c10;
+      padding: 0.14rem 0.42rem;
+      border-radius: 5px;
+      font-size: 0.84em;
+      color: #cbe7f6;
+    }
+
+    .empty-state {
+      background: var(--bg-surface);
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-md);
+      padding: 2.5rem 1.5rem;
+      text-align: center;
+      display: grid;
+      gap: 0.65rem;
+      justify-items: center;
+      color: var(--ink-secondary);
+    }
+
+    .toast {
+      position: fixed;
+      right: 1.25rem;
+      bottom: 1.25rem;
+      z-index: 80;
+      background: #1b2230;
+      color: var(--ink-primary);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--accent);
+      border-radius: var(--radius-sm);
+      padding: 0.72rem 1rem;
+      font-size: 0.88rem;
+      box-shadow: var(--shadow-overlay);
+      max-width: min(380px, calc(100vw - 2rem));
+    }
+
+    /* ================= RESPONSIVE ================= */
+    @media (max-width: 900px) {
+      .app-shell { grid-template-columns: 1fr; }
+      .sidebar { display: none; }
+      .mobile-menu-btn { display: inline-flex; }
+      .topbar { padding: 0 0.9rem; }
+      .content-stage { padding: 1.1rem 1rem 2.8rem; }
+      .hero { min-height: 270px; }
+      .hero-body { padding: 1.35rem; }
+      .detail-hero { grid-template-columns: 1fr; }
+      .detail-poster { max-width: 190px; }
+      .episode-row { grid-template-columns: 120px minmax(0, 1fr); }
+      .episode-row .ep-action { display: none; }
+      .poster-grid { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 0.85rem; }
+    }
+  </style>
+</head>
+<body>
+  <!-- ================= LOGIN SCREEN ================= -->
+  <section id="auth-screen" class="auth-screen">
+    <div class="auth-card">
+      <div class="brand-lockup">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+        </span>
+        <span>JellyRust</span>
+      </div>
+      <div>
+        <h1 style="margin:0 0 .35rem; font-size:1.35rem;">Masuk ke Media Server</h1>
+        <p id="login-server-meta" class="auth-meta">Menghubungkan ke server STB...</p>
+      </div>
+      <form id="login-form" style="display:grid; gap:.9rem;">
+        <div class="field">
+          <label for="login-user">Username</label>
+          <input id="login-user" class="input" autocomplete="username" placeholder="admin" required />
+        </div>
+        <div class="field">
+          <label for="login-pass">Password</label>
+          <input id="login-pass" class="input" type="password" autocomplete="current-password" placeholder="••••••••" required />
+        </div>
+        <div class="row">
+          <button type="submit" class="btn btn-primary" style="flex:1;">Masuk</button>
+          <button type="button" id="btn-register" class="btn btn-secondary">Daftar Admin</button>
+        </div>
+        <div id="login-msg" class="status-text" role="status" aria-live="polite"></div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ================= MOBILE NAVIGATION DRAWER ================= -->
+  <dialog class="Drawer" id="mobile-drawer" aria-label="Navigasi JellyRust">
+    <div class="Drawer-scroller">
+      <nav class="Drawer-sheet">
+        <div class="sidebar-brand">
+          <span class="brand-lockup">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+            </span>
+            <span>JellyRust</span>
+          </span>
+          <button id="drawer-close" class="btn btn-ghost btn-icon" aria-label="Tutup menu" autofocus>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div id="mobile-nav-container"></div>
+      </nav>
+    </div>
+  </dialog>
+
+  <!-- ================= MAIN JELLYFIN-STYLE APP ================= -->
+  <div id="app-shell" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Navigasi utama">
+      <div class="sidebar-brand">
+        <span class="brand-lockup">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+          </span>
+          <span>JellyRust</span>
+        </span>
+      </div>
+      <div id="desktop-nav-container"></div>
+      <div class="sidebar-footer">
+        <span id="sidebar-server-name">JellyRust STB</span>
+        <span id="sidebar-mode">Direct Play Only</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <button id="drawer-open" class="btn btn-ghost btn-icon mobile-menu-btn" aria-label="Buka menu" aria-expanded="false" aria-controls="mobile-drawer">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        </button>
+
+        <div class="search-box">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="global-search" class="search-input" type="search" placeholder="Cari film, serial, atau episode..." aria-label="Cari media" />
+        </div>
+
+        <div class="topbar-right">
+          <button id="btn-scan-all" class="btn btn-secondary btn-sm" hidden title="Scan semua library">Scan Media</button>
+          <span class="user-chip">
+            <span id="user-avatar" class="user-avatar">A</span>
+            <span id="user-name">admin</span>
+          </span>
+          <button id="btn-logout" class="btn btn-ghost btn-sm">Keluar</button>
+        </div>
+      </header>
+
+      <main id="content-stage" class="content-stage" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- ================= FULLSCREEN VIDEO PLAYER DIALOG ================= -->
+  <dialog id="player-dialog" class="player-dialog" aria-label="Pemutar Video">
+    <div class="player-shell">
+      <div class="player-header">
+        <button id="player-close" class="btn btn-secondary btn-sm" aria-label="Tutup pemutar">← Kembali</button>
+        <div class="player-title-wrap">
+          <h2 id="player-title" class="player-title">Memuat video...</h2>
+          <div id="player-sub" class="player-sub">Direct Play · HTTP 206</div>
+        </div>
+        <div class="row">
+          <select id="player-sub-select" class="select" style="width:auto; padding:.38rem .7rem; font-size:.82rem;" aria-label="Pilih Subtitle">
+            <option value="">Subtitle: Mati</option>
+          </select>
+          <button id="player-next-ep" class="btn btn-primary btn-sm" hidden>Episode Berikutnya →</button>
+          <button id="player-copy-url" class="btn btn-secondary btn-sm" title="Salin link stream untuk VLC / MX Player">Salin Link VLC</button>
+        </div>
+      </div>
+
+      <div class="player-stage">
+        <video id="video-el" class="player-video" controls playsinline preload="metadata" crossorigin="anonymous"></video>
+        <div id="player-error" class="player-error" hidden>
+          <div>
+            <strong style="color:var(--danger);">Browser tidak mendukung codec video/audio ini secara langsung.</strong>
+            <div style="font-size:.84rem; color:var(--ink-secondary); margin-top:.2rem;">
+              Server STB berjalan dalam mode <em>Direct Play Only</em> (tanpa transcoding). Gunakan VLC / MPV / MX Player atau aplikasi client native JellyRust untuk memutar file HEVC/MKV/AC3.
+            </div>
+          </div>
+          <button id="player-error-copy" class="btn btn-primary btn-sm">Salin Link Direct Stream</button>
+        </div>
+      </div>
+
+      <div class="player-footer">
+        <span id="player-tech">Direct Play</span>
+        <span>Pintasan: <code>Spasi</code> Play/Pause · <code>←/→</code> ±10 dtk · <code>F</code> Layar Penuh · <code>Esc</code> Tutup</span>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" hidden role="status" aria-live="polite"></div>
+
+  <script>
+    const TOKEN_KEY = "jellyrust_token";
+    const $ = (id) => document.getElementById(id);
+
+    const state = {
+      token: localStorage.getItem(TOKEN_KEY) || "",
+      user: null,
+      info: null,
+      libraries: [],
+      resume: [],
+      items: [],
+      shows: [],
+      view: { type: "home" },
+      searchTimer: null,
+      currentPlay: null,
+      playQueue: [],
+      progressTimer: null,
+      toastTimer: null,
+    };
+
+    const ICONS = {
+      home: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>`,
+      movies: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 8h5M2 16h5M17 8h5M17 16h5"/></svg>`,
+      shows: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="m17 2-5 5-5-5"/></svg>`,
+      folder: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
+      admin: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      play: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`,
+    };
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, (m) => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]
+      ));
+    }
+
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.hidden = false;
+      clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => { el.hidden = true; }, 3400);
+    }
+
+    function fmtDuration(secs) {
+      if (!secs || !Number.isFinite(secs) || secs <= 0) return "";
+      const s = Math.floor(secs);
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      if (h > 0) return `${h}j ${m}m`;
+      if (m > 0) return `${m}m`;
+      return `${rem} dtk`;
+    }
+
+    function fmtClock(secs) {
+      const s = Math.max(0, Math.floor(secs || 0));
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      const rem = s % 60;
+      const pad = (n) => String(n).padStart(2, "0");
+      return h > 0 ? `${h}:${pad(m)}:${pad(rem)}` : `${m}:${pad(rem)}`;
+    }
+
+    function fmtBytes(b) {
+      if (!b || b <= 0) return "";
+      const units = ["B", "KB", "MB", "GB", "TB"];
+      let v = b, idx = 0;
+      while (v >= 1024 && idx < units.length - 1) { v /= 1024; idx++; }
+      return `${v.toFixed(v >= 10 || idx < 2 ? 0 : 1)} ${units[idx]}`;
+    }
+
+    function fmtRes(w, h) {
+      if (!h) return "";
+      if (h >= 2000 || (w && w >= 3800)) return "4K";
+      if (h >= 1000) return "1080p";
+      if (h >= 700) return "720p";
+      return `${h}p`;
+    }
+
+    function withToken(url) {
+      if (!url) return "";
+      const sep = url.includes("?") ? "&" : "?";
+      return `${url}${sep}token=${encodeURIComponent(state.token)}`;
+    }
+
+    function streamUrlFor(itemId) {
+      return `${location.origin}/Videos/${encodeURIComponent(itemId)}/stream?token=${encodeURIComponent(state.token)}`;
+    }
+
+    function subtitleUrlFor(itemId, subId) {
+      return `/Videos/${encodeURIComponent(itemId)}/Subtitles/${encodeURIComponent(subId)}/Stream.vtt?token=${encodeURIComponent(state.token)}`;
+    }
+
+    async function api(path, opts = {}) {
+      const headers = Object.assign({}, opts.headers || {});
+      if (state.token) headers["Authorization"] = `Bearer ${state.token}`;
+      if (opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+      const res = await fetch(path, Object.assign({}, opts, { headers }));
+      if (res.status === 401) {
+        logout("Sesi berakhir, silakan masuk kembali.");
+        throw new Error("Unauthorized");
+      }
+      const ct = res.headers.get("content-type") || "";
+      const data = ct.includes("application/json") ? await res.json() : await res.text();
+      if (!res.ok) throw new Error((data && data.message) || `HTTP ${res.status}`);
+      return data;
+    }
+
+    function progressPct(item) {
+      if (!item || !item.playback_position_secs) return 0;
+      if (item.played) return 100;
+      if (!item.duration_secs || item.duration_secs <= 0) return 0;
+      return Math.min(100, Math.max(3, Math.round((item.playback_position_secs / item.duration_secs) * 100)));
+    }
+
+    function episodeCode(item) {
+      if (item.season_number != null && item.episode_number != null) {
+        return `S${String(item.season_number).padStart(2, "0")}E${String(item.episode_number).padStart(2, "0")}`;
+      }
+      return "";
+    }
+
+    function displayTitle(item) {
+      if (item.series_name && item.episode_number != null) {
+        const ep = item.episode_title ? ` — ${item.episode_title}` : "";
+        return `${item.series_name} ${episodeCode(item)}${ep}`;
+      }
+      return item.title;
+    }
+
+    function posterMarkup(posterUrl, title, kindLabel, opts = {}) {
+      if (opts.hero) {
+        if (!posterUrl) return "";
+        return `<img class="hero-backdrop" src="${esc(withToken(posterUrl))}" alt="" fetchpriority="high" onerror="this.remove();" />`;
+      }
+      const fallback = `
+        <div class="poster-fallback">
+          <span class="poster-fallback-kind">${esc(kindLabel)}</span>
+          <span class="poster-fallback-title">${esc(title)}</span>
+        </div>`;
+      if (!posterUrl) return fallback;
+      return `
+        <img class="poster-img"
+             src="${esc(withToken(posterUrl))}"
+             alt="${esc(title)}"
+             loading="lazy" decoding="async"
+             onerror="const fb=this.nextElementSibling; if(fb){fb.hidden=false;} this.remove();" />
+        <div class="poster-fallback" hidden>
+          <span class="poster-fallback-kind">${esc(kindLabel)}</span>
+          <span class="poster-fallback-title">${esc(title)}</span>
+        </div>`;
+    }
+
+    /* ================= MOBILE DRAWER (Modern Web Guidance) ================= */
+    const drawer = $("mobile-drawer");
+    const openDrawerBtn = $("drawer-open");
+    const closeDrawerBtn = $("drawer-close");
+    const drawerScroller = drawer.querySelector(".Drawer-scroller");
+    const drawerSheet = drawer.querySelector(".Drawer-sheet");
+
+    async function openDrawer() {
+      drawer.showModal();
+      if (!CSS.supports("scroll-initial-target", "nearest")) {
+        drawerScroller.scrollTo({ left: drawerScroller.offsetWidth, behavior: "instant" });
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      }
+      drawerScroller.scrollTo({ left: 0, behavior: "auto" });
+    }
+
+    function closeDrawer() {
+      if (!drawer.open) return;
+      drawerScroller.scrollTo({ left: drawerScroller.offsetWidth, behavior: "auto" });
+    }
+
+    if (!CSS.supports("animation-timeline: scroll()")) {
+      drawerScroller.addEventListener("scroll", () => {
+        const w = drawerSheet.offsetWidth || 1;
+        const ratio = Math.max(0, Math.min(1, 1 - drawerScroller.scrollLeft / w));
+        drawer.style.setProperty("--drawer-backdrop", ratio);
+      });
+    }
+
+    const visibleThreshold = 1 / Math.max(320, window.innerWidth);
+    const drawerObserver = new IntersectionObserver((entries) => {
+      const entry = entries.at(-1);
+      if (!entry) return;
+      if (entry.intersectionRatio < visibleThreshold && drawer.open) {
+        drawer.close();
+        openDrawerBtn.setAttribute("aria-expanded", "false");
+      }
+      if (entry.intersectionRatio === 1) {
+        openDrawerBtn.setAttribute("aria-expanded", "true");
+      }
+    }, { root: drawer, threshold: [visibleThreshold, 1] });
+    drawerObserver.observe(drawerSheet);
+
+    openDrawerBtn.addEventListener("click", openDrawer);
+    closeDrawerBtn.addEventListener("click", closeDrawer);
+    drawer.addEventListener("click", (e) => {
+      if (!drawerSheet.contains(e.target)) closeDrawer();
+    });
+    drawer.addEventListener("cancel", (e) => {
+      if (e.cancelable) { e.preventDefault(); closeDrawer(); }
+    });
+
+    /* ================= SIDEBAR NAVIGATION ================= */
+    function renderNavigation() {
+      const cur = state.view;
+      const libIcon = (kind) => kind === "shows" ? ICONS.shows : kind === "movies" ? ICONS.movies : ICONS.folder;
+
+      const html = `
+        <div class="nav-group-label">Jelajahi</div>
+        <ul class="nav-list">
+          <li>
+            <button class="nav-item" data-nav="home" ${cur.type === "home" ? 'aria-current="page"' : ""}>
+              ${ICONS.home}<span>Beranda</span>
+            </button>
+          </li>
+          <li>
+            <button class="nav-item" data-nav="shows" ${cur.type === "shows" || cur.type === "show-detail" ? 'aria-current="page"' : ""}>
+              ${ICONS.shows}<span>Serial TV</span>
+              <span class="nav-count">${state.shows.length}</span>
+            </button>
+          </li>
+        </ul>
+
+        <div class="nav-group-label">Perpustakaan Saya</div>
+        <ul class="nav-list">
+          ${state.libraries.map((lib) => `
+            <li>
+              <button class="nav-item" data-nav="library" data-id="${esc(lib.id)}" ${cur.type === "library" && cur.libraryId === lib.id ? 'aria-current="page"' : ""}>
+                ${libIcon(lib.kind)}<span>${esc(lib.name)}</span>
+                <span class="nav-count">${lib.item_count}</span>
+              </button>
+            </li>
+          `).join("") || `<li style="padding:.4rem .8rem; font-size:.82rem; color:var(--ink-muted);">Belum ada library</li>`}
+        </ul>
+
+        ${state.user?.is_admin ? `
+          <div class="nav-group-label">Administrasi</div>
+          <ul class="nav-list">
+            <li>
+              <button class="nav-item" data-nav="admin" ${cur.type === "admin" ? 'aria-current="page"' : ""}>
+                ${ICONS.admin}<span>Dashboard &amp; GDrive</span>
+              </button>
+            </li>
+          </ul>
+        ` : ""}
+      `;
+
+      for (const box of [$("desktop-nav-container"), $("mobile-nav-container")]) {
+        box.innerHTML = html;
+        box.querySelectorAll("[data-nav]").forEach((btn) => {
+          btn.onclick = () => {
+            closeDrawer();
+            const nav = btn.dataset.nav;
+            if (nav === "home") navigate({ type: "home" });
+            else if (nav === "shows") navigate({ type: "shows" });
+            else if (nav === "library") navigate({ type: "library", libraryId: btn.dataset.id });
+            else if (nav === "admin") navigate({ type: "admin" });
+          };
+        });
+      }
+    }
+
+    /* ================= CARD BUILDERS ================= */
+    function renderMediaCard(item, opts = {}) {
+      const pct = progressPct(item);
+      const res = fmtRes(item.width, item.height);
+      const dur = fmtDuration(item.duration_secs);
+      const subParts = [episodeCode(item), res, dur, (item.container || "").toUpperCase()].filter(Boolean);
+      const badge = item.played
+        ? `<span class="card-badge-top watched">✓ Selesai</span>`
+        : (res ? `<span class="card-badge-top">${esc(res)}</span>` : "");
+
+      const el = document.createElement("article");
+      el.className = "poster-card";
+      el.tabIndex = 0;
+      el.setAttribute("role", "button");
+      el.setAttribute("aria-label", `Buka ${displayTitle(item)}`);
+      el.innerHTML = `
+        <div class="poster-art">
+          ${posterMarkup(item.poster_url, item.title, item.kind === "episode" ? "Episode" : "Movie")}
+          ${badge}
+          <div class="play-hover"><span class="play-fab">${ICONS.play}</span></div>
+          ${pct > 0 && pct < 100 ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
+        </div>
+        <div class="card-meta">
+          <div class="card-title" title="${esc(displayTitle(item))}">${esc(item.episode_title || item.title)}</div>
+          <div class="card-sub">${esc(subParts.join(" · ") || "Direct Play")}</div>
+        </div>
+      `;
+      const open = () => navigate({ type: "item-detail", itemId: item.id });
+      el.onclick = open;
+      el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+      return el;
+    }
+
+    function renderResumeCard(item) {
+      const pct = progressPct(item);
+      const rem = item.duration_secs ? Math.max(0, item.duration_secs - item.playback_position_secs) : 0;
+      const el = document.createElement("article");
+      el.className = "resume-card";
+      el.tabIndex = 0;
+      el.setAttribute("role", "button");
+      el.innerHTML = `
+        <div class="resume-thumb">
+          ${posterMarkup(item.poster_url, displayTitle(item), episodeCode(item) || "Lanjutkan")}
+          <div class="play-hover"><span class="play-fab">${ICONS.play}</span></div>
+          <div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>
+        </div>
+        <div class="card-meta">
+          <div class="card-title">${esc(displayTitle(item))}</div>
+          <div class="card-sub">Posisi ${fmtClock(item.playback_position_secs)}${rem ? ` · Sisa ${fmtDuration(rem)}` : ""}</div>
+        </div>
+      `;
+      const play = () => startPlayback(item, true);
+      el.onclick = play;
+      el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); play(); } };
+      return el;
+    }
+
+    function renderShowCard(show) {
+      const el = document.createElement("article");
+      el.className = "poster-card";
+      el.tabIndex = 0;
+      el.setAttribute("role", "button");
+      el.innerHTML = `
+        <div class="poster-art">
+          ${posterMarkup(show.poster_url, show.name, "Serial TV")}
+          <span class="card-badge-top">${show.season_count}S · ${show.episode_count} Ep</span>
+          <div class="play-hover"><span class="play-fab">${ICONS.play}</span></div>
+        </div>
+        <div class="card-meta">
+          <div class="card-title" title="${esc(show.name)}">${esc(show.name)}</div>
+          <div class="card-sub">${show.season_count} Season · ${show.episode_count} Episode</div>
+        </div>
+      `;
+      const open = () => navigate({ type: "show-detail", seriesId: show.id });
+      el.onclick = open;
+      el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+      return el;
+    }
+
+    /* ================= VIEWS ================= */
+    async function navigate(view) {
+      state.view = view;
+      renderNavigation();
+      const stage = $("content-stage");
+      stage.innerHTML = `<div class="empty-state">Memuat...</div>`;
+
+      try {
+        if (view.type === "home") await renderHome(stage);
+        else if (view.type === "shows") await renderShowsView(stage);
+        else if (view.type === "library") await renderLibraryView(stage, view.libraryId);
+        else if (view.type === "show-detail") await renderShowDetail(stage, view.seriesId);
+        else if (view.type === "item-detail") await renderItemDetail(stage, view.itemId);
+        else if (view.type === "search") await renderSearchView(stage, view.query);
+        else if (view.type === "admin") await renderAdminView(stage);
+      } catch (err) {
+        if (err.message !== "Unauthorized") {
+          stage.innerHTML = `<div class="empty-state"><strong>Gagal memuat halaman</strong><span>${esc(err.message)}</span></div>`;
+        }
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+
+    async function renderHome(stage) {
+      stage.innerHTML = "";
+
+      if (state.libraries.length === 0) {
+        stage.innerHTML = `
+          <div class="empty-state">
+            <h2 style="margin:0;">Belum Ada Media</h2>
+            <p>Tambahkan folder lokal STB atau Google Drive di Dashboard untuk mulai menonton.</p>
+            ${state.user?.is_admin ? `<button id="go-admin" class="btn btn-primary">Buka Dashboard &amp; Google Drive</button>` : ""}
+          </div>`;
+        const b = $("go-admin");
+        if (b) b.onclick = () => navigate({ type: "admin" });
+        return;
+      }
+
+      // 1. Featured Hero Banner (prefer top resume item, otherwise first movie or first show)
+      const featuredItem = state.resume[0] || state.items.find((i) => i.kind === "movie") || state.items[0];
+      const featuredShow = !featuredItem ? state.shows[0] : null;
+      if (featuredItem) {
+        const res = fmtRes(featuredItem.width, featuredItem.height);
+        const dur = fmtDuration(featuredItem.duration_secs);
+        const isResuming = featuredItem.playback_position_secs > 10 && !featuredItem.played;
+        const hero = document.createElement("section");
+        hero.className = "hero";
+        hero.innerHTML = `
+          ${featuredItem.poster_url ? posterMarkup(featuredItem.poster_url, displayTitle(featuredItem), "Pilihan", { hero: true }) : ""}
+          <div class="hero-scrim"></div>
+          <div class="hero-body">
+            <span class="hero-eyebrow">${isResuming ? "Lanjutkan Menonton" : "Sorotan Perpustakaan"}</span>
+            <h1 class="hero-title">${esc(displayTitle(featuredItem))}</h1>
+            <div class="meta-row">
+              ${res ? `<span class="pill accent">${esc(res)}</span>` : ""}
+              ${dur ? `<span class="pill">${esc(dur)}</span>` : ""}
+              <span class="pill">${esc((featuredItem.container || "video").toUpperCase())}</span>
+              ${featuredItem.video_codec ? `<span class="pill">${esc(featuredItem.video_codec.toUpperCase())}</span>` : ""}
+              ${featuredItem.subtitles?.length ? `<span class="pill ok">${featuredItem.subtitles.length} Subtitle</span>` : ""}
+            </div>
+            ${featuredItem.overview ? `<p class="hero-overview">${esc(featuredItem.overview)}</p>` : ""}
+            <div class="hero-actions">
+              <button id="hero-play" class="btn btn-primary">${ICONS.play} ${isResuming ? `Lanjutkan (${fmtClock(featuredItem.playback_position_secs)})` : "Putar Sekarang"}</button>
+              <button id="hero-detail" class="btn btn-secondary">Info Detail</button>
+            </div>
+          </div>
+        `;
+        stage.appendChild(hero);
+        hero.querySelector("#hero-play").onclick = () => startPlayback(featuredItem, isResuming);
+        hero.querySelector("#hero-detail").onclick = () => navigate({ type: "item-detail", itemId: featuredItem.id });
+      } else if (featuredShow) {
+        const hero = document.createElement("section");
+        hero.className = "hero";
+        hero.innerHTML = `
+          ${featuredShow.poster_url ? posterMarkup(featuredShow.poster_url, featuredShow.name, "Serial TV", { hero: true }) : ""}
+          <div class="hero-scrim"></div>
+          <div class="hero-body">
+            <span class="hero-eyebrow">Serial TV</span>
+            <h1 class="hero-title">${esc(featuredShow.name)}</h1>
+            <div class="meta-row">
+              <span class="pill accent">${featuredShow.season_count} Season</span>
+              <span class="pill">${featuredShow.episode_count} Episode</span>
+            </div>
+            <div class="hero-actions">
+              <button id="hero-open-show" class="btn btn-primary">Lihat Episode</button>
+            </div>
+          </div>
+        `;
+        stage.appendChild(hero);
+        hero.querySelector("#hero-open-show").onclick = () => navigate({ type: "show-detail", seriesId: featuredShow.id });
+      }
+
+      // 2. Continue Watching Shelf
+      if (state.resume.length > 0) {
+        const sec = document.createElement("section");
+        sec.innerHTML = `<div class="section-head"><h2 class="section-title">Lanjutkan Menonton</h2></div><div class="shelf-row"></div>`;
+        const row = sec.querySelector(".shelf-row");
+        state.resume.forEach((item) => row.appendChild(renderResumeCard(item)));
+        stage.appendChild(sec);
+      }
+
+      // 3. Per-Library Shelves
+      for (const lib of state.libraries) {
+        const sec = document.createElement("section");
+        sec.innerHTML = `
+          <div class="section-head">
+            <h2 class="section-title">${esc(lib.name)} <span class="pill">${lib.item_count}</span></h2>
+            <button class="btn btn-ghost btn-sm" data-open-lib="${esc(lib.id)}">Lihat Semua →</button>
+          </div>
+          <div class="shelf-row"></div>`;
+        sec.querySelector("[data-open-lib]").onclick = () => navigate({ type: "library", libraryId: lib.id });
+        const row = sec.querySelector(".shelf-row");
+
+        if (lib.kind === "shows") {
+          const libShows = state.shows.filter((s) => s.library_id === lib.id);
+          if (libShows.length > 0) {
+            libShows.slice(0, 18).forEach((s) => row.appendChild(renderShowCard(s)));
+          } else {
+            const libItems = state.items.filter((i) => i.library_id === lib.id);
+            libItems.slice(0, 18).forEach((i) => row.appendChild(renderMediaCard(i)));
+          }
+        } else {
+          const libItems = state.items.filter((i) => i.library_id === lib.id);
+          libItems.slice(0, 18).forEach((i) => row.appendChild(renderMediaCard(i)));
+        }
+
+        if (row.children.length === 0) {
+          row.innerHTML = `<div style="color:var(--ink-muted); font-size:.88rem; padding:.5rem 0;">Belum ada file video terindeks di library ini. Klik "Scan Media" di atas.</div>`;
+        }
+        stage.appendChild(sec);
+      }
+    }
+
+    async function renderShowsView(stage) {
+      stage.innerHTML = `
+        <div class="section-head">
+          <h1 class="section-title" style="font-size:1.5rem;">Serial TV (${state.shows.length})</h1>
+        </div>
+        <div id="shows-grid" class="poster-grid"></div>`;
+      const grid = $("shows-grid");
+      if (state.shows.length === 0) {
+        grid.outerHTML = `<div class="empty-state"><strong>Belum ada Serial TV</strong><span>Tambahkan library bertipe <code>TV Shows</code> atau beri format nama file seperti <code>Judul S01E01.mkv</code>.</span></div>`;
+        return;
+      }
+      state.shows.forEach((s) => grid.appendChild(renderShowCard(s)));
+    }
+
+    async function renderLibraryView(stage, libraryId) {
+      const lib = state.libraries.find((l) => l.id === libraryId);
+      if (!lib) { navigate({ type: "home" }); return; }
+
+      const isShows = lib.kind === "shows";
+      const [itemsRes, showsRes] = await Promise.all([
+        api(`/Items?library_id=${encodeURIComponent(libraryId)}`),
+        isShows ? api(`/Shows?library_id=${encodeURIComponent(libraryId)}`) : Promise.resolve({ series: [] }),
+      ]);
+
+      const series = showsRes.series || [];
+      const items = itemsRes.items || [];
+
+      stage.innerHTML = `
+        <div class="section-head" style="flex-wrap:wrap;">
+          <div>
+            <h1 class="section-title" style="font-size:1.5rem;">${esc(lib.name)}</h1>
+            <div style="font-size:.82rem; color:var(--ink-muted); margin-top:.2rem;">${esc(lib.path)} · ${isShows && series.length ? `${series.length} Serial` : `${items.length} Item`}</div>
+          </div>
+          <div class="row">
+            ${!isShows ? `
+              <select id="lib-sort" class="select" style="width:auto; padding:.42rem .75rem; font-size:.84rem;" aria-label="Urutkan">
+                <option value="title">Urut: Judul A–Z</option>
+                <option value="recent">Urut: Terbaru</option>
+                <option value="unwatched">Filter: Belum Ditonton</option>
+              </select>` : ""}
+            ${state.user?.is_admin ? `<button id="btn-scan-this" class="btn btn-secondary btn-sm">Scan Library</button>` : ""}
+          </div>
+        </div>
+        <div id="lib-grid" class="poster-grid"></div>
+      `;
+
+      const scanBtn = $("btn-scan-this");
+      if (scanBtn) {
+        scanBtn.onclick = async () => {
+          scanBtn.disabled = true;
+          scanBtn.textContent = "Memindai...";
+          try {
+            const rep = await api(`/Libraries/${encodeURIComponent(lib.id)}/Scan`, { method: "POST" });
+            showToast(`Scan ${lib.name}: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} serial.`);
+            await refreshCatalog();
+            renderLibraryView(stage, libraryId);
+          } catch (e) {
+            showToast(`Gagal scan: ${e.message}`);
+            scanBtn.disabled = false;
+            scanBtn.textContent = "Scan Library";
+          }
+        };
+      }
+
+      const grid = $("lib-grid");
+      if (isShows && series.length > 0) {
+        series.forEach((s) => grid.appendChild(renderShowCard(s)));
+      } else {
+        const paint = (mode) => {
+          grid.innerHTML = "";
+          let list = [...items];
+          if (mode === "recent") list.sort((a, b) => new Date(b.updated_at) - new Date(a.updated_at));
+          else if (mode === "unwatched") list = list.filter((i) => !i.played);
+          else list.sort((a, b) => a.title.localeCompare(b.title));
+
+          if (list.length === 0) {
+            grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Tidak ada media ditemukan di tampilan ini.</div>`;
+            return;
+          }
+          list.forEach((i) => grid.appendChild(renderMediaCard(i)));
+        };
+        paint("title");
+        const sortEl = $("lib-sort");
+        if (sortEl) sortEl.onchange = () => paint(sortEl.value);
+      }
+    }
+
+    async function renderShowDetail(stage, seriesId) {
+      const detail = await api(`/Shows/${encodeURIComponent(seriesId)}`);
+      const s = detail.series;
+      const seasons = detail.seasons || [];
+      let activeSeasonIdx = 0;
+
+      const allEps = seasons.flatMap((sn) => sn.episodes || []);
+      const firstUnplayed = allEps.find((e) => !e.played) || allEps[0];
+
+      stage.innerHTML = `
+        <div class="row">
+          <button id="back-shows" class="btn btn-ghost btn-sm">← Kembali ke Serial TV</button>
+        </div>
+        <section class="detail-hero">
+          <div class="detail-poster">
+            ${posterMarkup(s.poster_url, s.name, "Serial TV")}
+          </div>
+          <div class="detail-info">
+            <h1 class="detail-title">${esc(s.name)}</h1>
+            <div class="meta-row">
+              <span class="pill accent">${s.season_count} Season</span>
+              <span class="pill">${s.episode_count} Episode</span>
+            </div>
+            <p class="detail-overview">${esc(s.overview || "Serial TV terindeks oleh JellyRust. Pilih season dan episode di bawah untuk mulai memutar.")}</p>
+            <div class="row">
+              ${firstUnplayed ? `<button id="play-first-ep" class="btn btn-primary">${ICONS.play} Putar ${esc(episodeCode(firstUnplayed) || "Episode 1")}</button>` : ""}
+              ${state.user?.is_admin ? `<button id="refresh-show-art" class="btn btn-secondary btn-sm">Refresh Poster</button>` : ""}
+            </div>
+          </div>
+        </section>
+        <section>
+          <div id="season-tabs" class="season-tabs" role="tablist" aria-label="Daftar Season"></div>
+          <div id="episode-list" class="episode-list"></div>
+        </section>
+      `;
+
+      $("back-shows").onclick = () => navigate({ type: "shows" });
+      if (firstUnplayed) {
+        $("play-first-ep").onclick = () => {
+          const idx = allEps.findIndex((e) => e.id === firstUnplayed.id);
+          startPlayback(firstUnplayed, firstUnplayed.playback_position_secs > 10, allEps.slice(idx + 1));
+        };
+      }
+      const refBtn = $("refresh-show-art");
+      if (refBtn) {
+        refBtn.onclick = async () => {
+          refBtn.disabled = true;
+          refBtn.textContent = "Mencari poster...";
+          try {
+            const res = await api(`/Shows/${encodeURIComponent(s.id)}/Images/Refresh`, { method: "POST" });
+            showToast(res.found ? `Poster ditemukan (${res.source})` : "Poster tidak ditemukan di sumber publik.");
+            await refreshCatalog();
+            renderShowDetail(stage, seriesId);
+          } catch (e) {
+            showToast(`Gagal: ${e.message}`);
+            refBtn.disabled = false;
+            refBtn.textContent = "Refresh Poster";
+          }
+        };
+      }
+
+      const tabsEl = $("season-tabs");
+      const listEl = $("episode-list");
+
+      function renderSeason(idx) {
+        activeSeasonIdx = idx;
+        tabsEl.innerHTML = "";
+        seasons.forEach((sn, i) => {
+          const tab = document.createElement("button");
+          tab.className = "season-tab";
+          tab.setAttribute("role", "tab");
+          tab.setAttribute("aria-selected", String(i === idx));
+          tab.textContent = `${sn.name} (${sn.episode_count})`;
+          tab.onclick = () => renderSeason(i);
+          tabsEl.appendChild(tab);
+        });
+
+        listEl.innerHTML = "";
+        const season = seasons[idx];
+        if (!season || !season.episodes?.length) {
+          listEl.innerHTML = `<div class="empty-state">Tidak ada episode di season ini.</div>`;
+          return;
+        }
+        season.episodes.forEach((ep) => {
+          const pct = progressPct(ep);
+          const epGlobalIdx = allEps.findIndex((x) => x.id === ep.id);
+          const nextQueue = epGlobalIdx >= 0 ? allEps.slice(epGlobalIdx + 1) : [];
+          const row = document.createElement("article");
+          row.className = "episode-row";
+          row.innerHTML = `
+            <div class="episode-thumb">
+              ${posterMarkup(ep.poster_url || s.poster_url, ep.episode_title || ep.title, episodeCode(ep) || "EP")}
+              <div class="play-hover"><span class="play-fab" style="width:40px;height:40px;">${ICONS.play}</span></div>
+              ${pct > 0 ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>` : ""}
+            </div>
+            <div style="min-width:0;">
+              <div class="episode-num">${esc(episodeCode(ep) || "Episode")}${ep.played ? " · ✓ Ditonton" : ""}</div>
+              <div class="episode-name">${esc(ep.episode_title || ep.title)}</div>
+              <div class="meta-row">
+                ${fmtDuration(ep.duration_secs) ? `<span>${fmtDuration(ep.duration_secs)}</span>` : ""}
+                ${fmtRes(ep.width, ep.height) ? `<span class="pill">${fmtRes(ep.width, ep.height)}</span>` : ""}
+                <span class="pill">${esc((ep.container || "").toUpperCase())}</span>
+                ${ep.subtitles?.length ? `<span class="pill ok">${ep.subtitles.length} Sub</span>` : ""}
+                ${ep.playback_position_secs > 10 && !ep.played ? `<span class="pill accent">Lanjut ${fmtClock(ep.playback_position_secs)}</span>` : ""}
+              </div>
+            </div>
+            <div class="ep-action row">
+              <button class="btn btn-primary btn-sm">${ICONS.play} Putar</button>
+            </div>
+          `;
+          row.onclick = () => startPlayback(ep, ep.playback_position_secs > 10 && !ep.played, nextQueue);
+          listEl.appendChild(row);
+        });
+      }
+
+      if (seasons.length > 0) renderSeason(0);
+      else listEl.innerHTML = `<div class="empty-state">Belum ada episode pada serial ini.</div>`;
+    }
+
+    async function renderItemDetail(stage, itemId) {
+      const item = await api(`/Items/${encodeURIComponent(itemId)}`);
+      const res = fmtRes(item.width, item.height);
+      const dur = fmtDuration(item.duration_secs);
+      const hasResume = item.playback_position_secs > 10 && !item.played;
+
+      stage.innerHTML = `
+        <div class="row">
+          <button id="back-btn" class="btn btn-ghost btn-sm">← Kembali</button>
+          ${item.series_id ? `<button id="open-parent-show" class="btn btn-secondary btn-sm">Lihat Semua Season (${esc(item.series_name || "Serial")})</button>` : ""}
+        </div>
+        <section class="detail-hero">
+          <div class="detail-poster">
+            ${posterMarkup(item.poster_url, item.title, item.kind === "episode" ? "Episode" : "Movie")}
+          </div>
+          <div class="detail-info">
+            <h1 class="detail-title">${esc(displayTitle(item))}</h1>
+            <div class="meta-row">
+              ${res ? `<span class="pill accent">${esc(res)}</span>` : ""}
+              ${dur ? `<span class="pill">${esc(dur)}</span>` : ""}
+              <span class="pill">${esc((item.container || "video").toUpperCase())}</span>
+              ${item.video_codec ? `<span class="pill">${esc(item.video_codec.toUpperCase())}</span>` : ""}
+              ${item.audio_codec ? `<span class="pill">${esc(item.audio_codec.toUpperCase())}</span>` : ""}
+              ${item.size_bytes ? `<span class="pill">${fmtBytes(item.size_bytes)}</span>` : ""}
+              ${item.played ? `<span class="pill ok">✓ Sudah Ditonton</span>` : ""}
+            </div>
+            <p class="detail-overview">${esc(item.overview || "Siap diputar dengan mode Direct Play HTTP 206 Range tanpa transcoding.")}</p>
+            <div class="row">
+              ${hasResume ? `<button id="btn-resume" class="btn btn-primary">${ICONS.play} Lanjutkan (${fmtClock(item.playback_position_secs)})</button>` : ""}
+              <button id="btn-play-start" class="btn ${hasResume ? "btn-secondary" : "btn-primary"}">${ICONS.play} ${hasResume ? "Putar dari Awal" : "Putar Sekarang"}</button>
+              <button id="btn-toggle-watched" class="btn btn-secondary btn-sm">${item.played ? "Tandai Belum Ditonton" : "Tandai Sudah Ditonton"}</button>
+              <button id="btn-copy-stream" class="btn btn-secondary btn-sm">Salin Link VLC</button>
+              ${state.user?.is_admin ? `<button id="btn-refresh-art" class="btn btn-secondary btn-sm">Refresh Poster</button>` : ""}
+            </div>
+            ${item.subtitles?.length ? `
+              <div style="margin-top:.35rem; font-size:.84rem; color:var(--ink-secondary);">
+                <strong>Subtitle tersedia (${item.subtitles.length}):</strong>
+                ${item.subtitles.map((st) => {
+                  const lbl = st.title || st.language || "Subtitle";
+                  const suffix = st.format && !lbl.toLowerCase().includes(`(${st.format.toLowerCase()})`) ? ` (${st.format})` : "";
+                  return `<span class="pill" style="margin-left:.3rem;">${esc(lbl + suffix)}</span>`;
+                }).join("")}
+              </div>` : ""}
+          </div>
+        </section>
+      `;
+
+      $("back-btn").onclick = () => navigate({ type: "library", libraryId: item.library_id });
+      if ($("open-parent-show")) $("open-parent-show").onclick = () => navigate({ type: "show-detail", seriesId: item.series_id });
+      if ($("btn-resume")) $("btn-resume").onclick = () => startPlayback(item, true);
+      $("btn-play-start").onclick = () => startPlayback(item, false);
+      $("btn-copy-stream").onclick = () => copyStreamLink(item.id);
+      $("btn-toggle-watched").onclick = async () => {
+        await api("/Sessions/Playing/Stopped", {
+          method: "POST",
+          body: JSON.stringify({
+            item_id: item.id,
+            position_secs: item.played ? 0 : (item.duration_secs || 0),
+            played: !item.played,
+          }),
+        });
+        showToast(item.played ? "Ditandai belum ditonton." : "Ditandai sudah ditonton.");
+        await refreshCatalog();
+        renderItemDetail(stage, itemId);
+      };
+      const artBtn = $("btn-refresh-art");
+      if (artBtn) {
+        artBtn.onclick = async () => {
+          artBtn.disabled = true;
+          artBtn.textContent = "Mencari...";
+          try {
+            const r = await api(`/Items/${encodeURIComponent(item.id)}/Images/Refresh`, { method: "POST" });
+            showToast(r.found ? `Poster diperbarui (${r.source})` : "Poster tidak ditemukan.");
+            await refreshCatalog();
+            renderItemDetail(stage, itemId);
+          } catch (e) {
+            showToast(`Gagal: ${e.message}`);
+            artBtn.disabled = false;
+            artBtn.textContent = "Refresh Poster";
+          }
+        };
+      }
+    }
+
+    async function renderSearchView(stage, query) {
+      const q = (query || "").trim();
+      if (!q) { navigate({ type: "home" }); return; }
+      const [itemsRes, showsRes] = await Promise.all([
+        api(`/Items?search=${encodeURIComponent(q)}`),
+        api(`/Shows?search=${encodeURIComponent(q)}`),
+      ]);
+      const items = itemsRes.items || [];
+      const shows = showsRes.series || [];
+
+      stage.innerHTML = `<h1 class="section-title" style="font-size:1.45rem;">Hasil Pencarian: “${esc(q)}”</h1>`;
+      if (shows.length === 0 && items.length === 0) {
+        stage.innerHTML += `<div class="empty-state">Tidak ada film atau serial yang cocok dengan “${esc(q)}”.</div>`;
+        return;
+      }
+      if (shows.length > 0) {
+        const sec = document.createElement("section");
+        sec.innerHTML = `<div class="section-head"><h2 class="section-title">Serial TV (${shows.length})</h2></div><div class="poster-grid"></div>`;
+        const g = sec.querySelector(".poster-grid");
+        shows.forEach((s) => g.appendChild(renderShowCard(s)));
+        stage.appendChild(sec);
+      }
+      if (items.length > 0) {
+        const sec = document.createElement("section");
+        sec.innerHTML = `<div class="section-head"><h2 class="section-title">Film &amp; Episode (${items.length})</h2></div><div class="poster-grid"></div>`;
+        const g = sec.querySelector(".poster-grid");
+        items.forEach((i) => g.appendChild(renderMediaCard(i)));
+        stage.appendChild(sec);
+      }
+    }
+
+    /* ================= ADMIN DASHBOARD (GDrive & Libraries) ================= */
+    async function renderAdminView(stage) {
+      stage.innerHTML = `
+        <div class="section-head">
+          <h1 class="section-title" style="font-size:1.5rem;">Dashboard Admin &amp; Google Drive</h1>
+          <a href="/admin" class="btn btn-secondary btn-sm">Buka Halaman Setup Ringan</a>
+        </div>
+        <div class="admin-grid">
+          <section class="panel-card">
+            <div class="row" style="justify-content:space-between;">
+              <h2>Status Google Drive Native</h2>
+              <span id="adm-gd-badge" class="pill">Memeriksa...</span>
+            </div>
+            <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (tanpa rclone, 0 cache disk).</p>
+            <div class="row">
+              <button id="adm-gd-verify" class="btn btn-secondary btn-sm">Tes Koneksi</button>
+              <button id="adm-gd-root" class="btn btn-secondary btn-sm">Muat Folder Root Drive</button>
+              <a href="/admin" class="btn btn-ghost btn-sm">Ubah Kredensial OAuth / Service Account →</a>
+            </div>
+            <ul id="adm-gd-folders" class="item-list" hidden></ul>
+          </section>
+
+          <section class="panel-card">
+            <h2>Kelola Perpustakaan (Movies &amp; Serial TV)</h2>
+            <p>Masukkan folder lokal STB (<code>/mnt/hdd/Movies</code>), <code>gdrive://&lt;folder_id&gt;</code>, atau langsung tempel URL folder Google Drive.</p>
+            <form id="adm-lib-form" style="display:grid; gap:.65rem;">
+              <input id="adm-lname" class="input" placeholder="Nama Library (mis. Movie / Serial)" required />
+              <input id="adm-lpath" class="input" placeholder="Path lokal atau URL Folder Google Drive / gdrive://..." required />
+              <div class="row">
+                <select id="adm-lkind" class="select" style="flex:1;">
+                  <option value="movies">Movies</option>
+                  <option value="shows">TV Shows (Season/Episode)</option>
+                  <option value="mixed">Mixed</option>
+                  <option value="music">Music</option>
+                </select>
+                <button type="submit" class="btn btn-primary">Tambah &amp; Scan</button>
+              </div>
+              <div id="adm-lib-msg" class="status-text"></div>
+            </form>
+            <ul id="adm-lib-list" class="item-list"></ul>
+          </section>
+        </div>
+      `;
+
+      const loadGd = async (verify = false) => {
+        try {
+          const st = await api(`/Integrations/GoogleDrive?verify=${verify}`);
+          const b = $("adm-gd-badge");
+          if (st.configured) {
+            b.textContent = `Terhubung (${st.auth_mode}${st.account_email ? ": " + st.account_email : ""})`;
+            b.className = "pill ok";
+          } else {
+            b.textContent = "Belum terhubung";
+            b.className = "pill";
+          }
+        } catch (e) {
+          $("adm-gd-badge").textContent = e.message;
+        }
+      };
+
+      const loadFolders = async (parentId) => {
+        const ul = $("adm-gd-folders");
+        ul.hidden = false;
+        ul.innerHTML = `<li>Memuat folder Google Drive...</li>`;
+        try {
+          const list = await api(`/Integrations/GoogleDrive/Folders?parent_id=${encodeURIComponent(parentId)}`);
+          ul.innerHTML = "";
+          if (!list.length) { ul.innerHTML = `<li>(Tidak ada subfolder)</li>`; return; }
+          list.forEach((f) => {
+            const li = document.createElement("li");
+            li.innerHTML = `<span><strong>${esc(f.name)}</strong> <code>${esc(f.gdrive_uri)}</code></span><div class="row"><button class="btn btn-secondary btn-sm" data-open>Buka</button><button class="btn btn-primary btn-sm" data-pick>Pilih</button></div>`;
+            li.querySelector("[data-open]").onclick = () => loadFolders(f.id);
+            li.querySelector("[data-pick]").onclick = () => {
+              $("adm-lname").value = f.name;
+              $("adm-lpath").value = f.gdrive_uri;
+              $("adm-lib-msg").textContent = `Folder "${f.name}" dipilih — klik Tambah & Scan.`;
+            };
+            ul.appendChild(li);
+          });
+        } catch (e) {
+          ul.innerHTML = `<li>Gagal: ${esc(e.message)}</li>`;
+        }
+      };
+
+      const paintLibs = () => {
+        const ul = $("adm-lib-list");
+        ul.innerHTML = "";
+        state.libraries.forEach((l) => {
+          const li = document.createElement("li");
+          li.innerHTML = `<span><strong>${esc(l.name)}</strong> <span class="pill">${esc(l.kind)}</span> <code>${esc(l.path)}</code> · ${l.item_count} item</span><button class="btn btn-secondary btn-sm">Scan Ulang</button>`;
+          const btn = li.querySelector("button");
+          btn.onclick = async () => {
+            btn.disabled = true; btn.textContent = "Memindai...";
+            try {
+              const rep = await api(`/Libraries/${encodeURIComponent(l.id)}/Scan`, { method: "POST" });
+              $("adm-lib-msg").textContent = `Scan ${l.name}: ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} serial, ${rep.subtitles_indexed} subtitle.`;
+              await refreshCatalog();
+              paintLibs();
+            } catch (e) {
+              $("adm-lib-msg").textContent = `Gagal scan: ${e.message}`;
+              btn.disabled = false; btn.textContent = "Scan Ulang";
+            }
+          };
+          ul.appendChild(li);
+        });
+      };
+
+      $("adm-gd-verify").onclick = () => loadGd(true);
+      $("adm-gd-root").onclick = () => loadFolders("root");
+      $("adm-lib-form").onsubmit = async (e) => {
+        e.preventDefault();
+        $("adm-lib-msg").textContent = "Menambahkan & memindai library...";
+        try {
+          const lib = await api("/Libraries", {
+            method: "POST",
+            body: JSON.stringify({
+              name: $("adm-lname").value.trim(),
+              path: $("adm-lpath").value.trim(),
+              kind: $("adm-lkind").value,
+            }),
+          });
+          const rep = await api(`/Libraries/${encodeURIComponent(lib.id)}/Scan`, { method: "POST" });
+          $("adm-lib-msg").textContent = `Siap! ${rep.scanned_files} file, ${rep.added_items} baru, ${rep.series_indexed} serial.`;
+          $("adm-lib-form").reset();
+          await refreshCatalog();
+          paintLibs();
+        } catch (err) {
+          $("adm-lib-msg").textContent = `Gagal: ${err.message}`;
+        }
+      };
+
+      loadGd(false);
+      paintLibs();
+    }
+
+    /* ================= FULLSCREEN VIDEO PLAYER ================= */
+    const playerDialog = $("player-dialog");
+    const videoEl = $("video-el");
+    const subSelect = $("player-sub-select");
+    const nextEpBtn = $("player-next-ep");
+
+    async function copyStreamLink(itemId) {
+      const url = streamUrlFor(itemId);
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast("Link Direct Stream disalin — tempel di VLC / MPV / MX Player.");
+      } catch {
+        prompt("Salin link Direct Stream ini ke VLC / MX Player:", url);
+      }
+    }
+
+    async function syncProgress(stopped = false) {
+      if (!state.currentPlay || !videoEl) return;
+      const pos = videoEl.currentTime || 0;
+      const dur = videoEl.duration || state.currentPlay.duration_secs || 0;
+      const played = dur > 0 ? (pos / dur) >= 0.90 : false;
+      try {
+        await api(stopped ? "/Sessions/Playing/Stopped" : "/Sessions/Playing/Progress", {
+          method: "POST",
+          body: JSON.stringify({
+            item_id: state.currentPlay.id,
+            position_secs: pos,
+            played: stopped ? (played ? true : undefined) : undefined,
+          }),
+        });
+      } catch { /* ignore transient progress errors */ }
+    }
+
+    async function startPlayback(item, resume = true, queue = []) {
+      // Fetch fresh item details (ensuring subtitles & latest resume position are present)
+      let fresh = item;
+      try { fresh = await api(`/Items/${encodeURIComponent(item.id)}`); } catch {}
+
+      state.currentPlay = fresh;
+      state.playQueue = queue || [];
+
+      $("player-title").textContent = displayTitle(fresh);
+      const tech = [
+        fmtRes(fresh.width, fresh.height),
+        (fresh.container || "").toUpperCase(),
+        fresh.video_codec ? fresh.video_codec.toUpperCase() : "",
+        fresh.audio_codec ? fresh.audio_codec.toUpperCase() : "",
+        "Direct Play (HTTP 206)",
+      ].filter(Boolean).join(" · ");
+      $("player-sub").textContent = tech;
+      $("player-tech").textContent = tech;
+      $("player-error").hidden = true;
+
+      nextEpBtn.hidden = state.playQueue.length === 0;
+
+      // Clear previous tracks
+      videoEl.pause();
+      videoEl.querySelectorAll("track").forEach((t) => t.remove());
+
+      const subs = fresh.subtitles || [];
+      subSelect.innerHTML = `<option value="">Subtitle: Mati</option>`;
+      subs.forEach((st, idx) => {
+        const track = document.createElement("track");
+        track.kind = "subtitles";
+        track.label = st.title || st.language || `Track ${idx + 1}`;
+        track.srclang = (st.language || "und").slice(0, 5);
+        track.src = subtitleUrlFor(fresh.id, st.id);
+        if (idx === 0) track.default = true;
+        videoEl.appendChild(track);
+
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = `Sub: ${track.label}`;
+        if (idx === 0) opt.selected = true;
+        subSelect.appendChild(opt);
+      });
+
+      videoEl.src = streamUrlFor(fresh.id);
+      videoEl.load();
+
+      const seekTo = (resume && fresh.playback_position_secs > 5 && !fresh.played)
+        ? fresh.playback_position_secs
+        : 0;
+
+      const onMeta = () => {
+        if (seekTo > 0 && (!videoEl.duration || seekTo < videoEl.duration - 5)) {
+          videoEl.currentTime = seekTo;
+        }
+        applySubtitleSelection();
+        videoEl.play().catch(() => {});
+      };
+      videoEl.addEventListener("loadedmetadata", onMeta, { once: true });
+
+      if (!playerDialog.open) playerDialog.showModal();
+
+      clearInterval(state.progressTimer);
+      state.progressTimer = setInterval(() => {
+        if (!videoEl.paused && !videoEl.ended) syncProgress(false);
+      }, 5000);
+    }
+
+    function applySubtitleSelection() {
+      const selected = subSelect.value;
+      for (let i = 0; i < videoEl.textTracks.length; i++) {
+        videoEl.textTracks[i].mode = selected !== "" && Number(selected) === i ? "showing" : "disabled";
+      }
+    }
+
+    async function closePlayer() {
+      clearInterval(state.progressTimer);
+      if (state.currentPlay) {
+        await syncProgress(true);
+      }
+      videoEl.pause();
+      videoEl.removeAttribute("src");
+      videoEl.load();
+      state.currentPlay = null;
+      if (playerDialog.open) playerDialog.close();
+      await refreshCatalog();
+      if (state.view.type === "home") renderHome($("content-stage"));
+    }
+
+    subSelect.onchange = applySubtitleSelection;
+    $("player-close").onclick = closePlayer;
+    $("player-copy-url").onclick = () => state.currentPlay && copyStreamLink(state.currentPlay.id);
+    $("player-error-copy").onclick = () => state.currentPlay && copyStreamLink(state.currentPlay.id);
+    nextEpBtn.onclick = async () => {
+      if (!state.playQueue.length) return;
+      await syncProgress(true);
+      const [next, ...rest] = state.playQueue;
+      startPlayback(next, true, rest);
+    };
+
+    videoEl.addEventListener("error", () => {
+      if (state.currentPlay) $("player-error").hidden = false;
+    });
+    videoEl.addEventListener("pause", () => syncProgress(false));
+    videoEl.addEventListener("ended", async () => {
+      await syncProgress(true);
+      if (state.playQueue.length > 0) {
+        showToast("Memutar episode berikutnya...");
+        const [next, ...rest] = state.playQueue;
+        startPlayback(next, false, rest);
+      }
+    });
+
+    playerDialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      closePlayer();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (!playerDialog.open) return;
+      if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (e.key === " " || e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        videoEl.paused ? videoEl.play() : videoEl.pause();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        videoEl.currentTime = Math.min(videoEl.duration || Infinity, videoEl.currentTime + 10);
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        videoEl.currentTime = Math.max(0, videoEl.currentTime - 10);
+      } else if (e.key.toLowerCase() === "m") {
+        videoEl.muted = !videoEl.muted;
+      } else if (e.key.toLowerCase() === "f") {
+        if (document.fullscreenElement) document.exitFullscreen();
+        else videoEl.requestFullscreen?.().catch(() => {});
+      }
+    });
+
+    /* ================= BOOTSTRAP & AUTH ================= */
+    async function refreshCatalog() {
+      const [libs, resumeRes, itemsRes, showsRes] = await Promise.all([
+        api("/Libraries"),
+        api("/Items/Resume"),
+        api("/Items"),
+        api("/Shows"),
+      ]);
+      state.libraries = libs || [];
+      state.resume = resumeRes.items || [];
+      state.items = itemsRes.items || [];
+      state.shows = showsRes.series || [];
+      renderNavigation();
+    }
+
+    async function enterApp() {
+      state.user = await api("/Users/Me");
+      $("auth-screen").hidden = true;
+      $("app-shell").hidden = false;
+      $("user-name").textContent = state.user.username;
+      $("user-avatar").textContent = state.user.username.slice(0, 1).toUpperCase();
+      $("btn-scan-all").hidden = !state.user.is_admin;
+      await refreshCatalog();
+      navigate({ type: "home" });
+    }
+
+    function logout(reason = "") {
+      state.token = "";
+      state.user = null;
+      localStorage.removeItem(TOKEN_KEY);
+      if (playerDialog.open) playerDialog.close();
+      $("app-shell").hidden = true;
+      $("auth-screen").hidden = false;
+      $("login-msg").textContent = reason;
+      $("login-msg").className = reason ? "status-text err" : "status-text";
+    }
+
+    async function doAuth(endpoint) {
+      $("login-msg").textContent = "Memproses...";
+      $("login-msg").className = "status-text";
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: $("login-user").value.trim(),
+            password: $("login-pass").value,
+          }),
+        });
+        const ct = res.headers.get("content-type") || "";
+        const data = ct.includes("application/json") ? await res.json() : { message: await res.text() };
+        if (!res.ok) throw new Error(data.message || `Autentikasi gagal (HTTP ${res.status})`);
+        state.token = data.access_token;
+        localStorage.setItem(TOKEN_KEY, state.token);
+        $("login-pass").value = "";
+        await enterApp();
+      } catch (err) {
+        $("login-msg").textContent = err.message;
+        $("login-msg").className = "status-text err";
+      }
+    }
+
+    $("login-form").onsubmit = (e) => { e.preventDefault(); doAuth("/Users/AuthenticateByName"); };
+    $("btn-register").onclick = () => doAuth("/Users/Register");
+    $("btn-logout").onclick = () => logout("Anda telah keluar.");
+
+    $("btn-scan-all").onclick = async () => {
+      const btn = $("btn-scan-all");
+      btn.disabled = true;
+      btn.textContent = "Memindai...";
+      let added = 0;
+      try {
+        for (const lib of state.libraries) {
+          const rep = await api(`/Libraries/${encodeURIComponent(lib.id)}/Scan`, { method: "POST" });
+          added += rep.added_items || 0;
+        }
+        showToast(`Scan selesai untuk ${state.libraries.length} library (${added} item baru).`);
+        await refreshCatalog();
+        navigate(state.view);
+      } catch (e) {
+        showToast(`Gagal scan: ${e.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Scan Media";
+      }
+    };
+
+    $("global-search").addEventListener("input", (e) => {
+      clearTimeout(state.searchTimer);
+      const q = e.target.value.trim();
+      state.searchTimer = setTimeout(() => {
+        if (q.length >= 2) navigate({ type: "search", query: q });
+        else if (q.length === 0 && state.view.type === "search") navigate({ type: "home" });
+      }, 260);
+    });
+
+    async function boot() {
+      try {
+        const res = await fetch("/System/Info/Public");
+        state.info = await res.json();
+        const modeLabel = state.info.transcoding_enabled ? "Direct Play + Transcode" : "Direct Play Only (STB 1GB)";
+        $("login-server-meta").textContent = `${state.info.server_name} v${state.info.version} · ${modeLabel}`;
+        $("sidebar-server-name").textContent = `${state.info.server_name} v${state.info.version}`;
+        $("sidebar-mode").textContent = modeLabel;
+      } catch {
+        $("login-server-meta").textContent = "JellyRust Media Server";
+      }
+
+      if (state.token) {
+        try { await enterApp(); } catch { logout(); }
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>
