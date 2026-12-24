@@ -9,12 +9,46 @@ pub struct ParsedEpisode {
 }
 
 const NOISE_TAGS: &[&str] = &[
-    "2160p", "1080p", "720p", "480p", "4k", "hdr", "uhd", "bluray", "bdrip", "webrip", "web-dl",
-    "webdl", "hdtv", "x264", "x265", "h264", "h265", "hevc", "av1", "aac", "dts", "atmos", "10bit",
+    "2160p", "1080p", "720p", "480p", "4k", "hdr", "uhd", "dv", "bluray", "bdrip", "webrip",
+    "web-dl", "webdl", "web-hd", "webhd", "hdtv", "amzn", "nf", "x264", "x265", "h264", "h265",
+    "hevc", "av1", "aac", "aac5", "eac3", "ac3", "dd5", "dd+5", "dts", "atmos", "10bit", "6ch",
+    "pahe", "yts", "hardsub", "multi",
 ];
 
+/// Strips backup/sync version suffixes like `-v2026-07-24-020854-925` or `-v2026-07-24-020854`.
+pub fn strip_backup_version_suffix(input: &str) -> &str {
+    if let Some(idx) = input.rfind("-v") {
+        let suffix = &input[idx + 2..];
+        let parts: Vec<&str> = suffix.split('-').collect();
+        if parts.len() >= 4
+            && parts[0].len() == 4
+            && parts[1].len() == 2
+            && parts[2].len() == 2
+            && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+        {
+            return &input[..idx];
+        }
+    }
+    input
+}
+
+/// Strips leading release-group prefixes in square brackets, e.g. `[DLNime.web.id] Spider-Man...`.
+pub fn strip_leading_bracket_tags(mut s: &str) -> &str {
+    loop {
+        let trimmed = s.trim_start();
+        if let Some(rest) = trimmed.strip_prefix('[') {
+            if let Some(end) = rest.find(']') {
+                s = &rest[end + 1..];
+                continue;
+            }
+        }
+        return trimmed;
+    }
+}
+
 fn clean_title_fragment(raw: &str) -> String {
-    let replaced = raw.replace(['.', '_'], " ");
+    let base = strip_leading_bracket_tags(strip_backup_version_suffix(raw));
+    let replaced = base.replace(['.', '_'], " ");
     let mut words = Vec::new();
     for token in replaced.split_whitespace() {
         let trimmed = token.trim_matches(|c: char| matches!(c, '-' | '[' | ']' | '(' | ')'));
@@ -204,30 +238,84 @@ pub fn parse_episode_info(file_path: &Path, library_root: &Path) -> Option<Parse
     None
 }
 
-/// Cleans a movie or generic title for public metadata/artwork search (strips year, quality tags).
-pub fn clean_search_title(raw_title: &str) -> String {
-    let normalized = raw_title.replace(['.', '_'], " ");
-    let mut words = Vec::new();
+/// Parses a movie filename or folder name into `(clean_title, optional_release_year)`,
+/// stripping backup timestamps (`-vYYYY-MM-DD-...`), leading bracket release tags (`[DLNime.web.id]`),
+/// and codec/quality suffixes (`1080p`, `WEB-DL`, `AAC`, `Pahe.in`, etc.).
+pub fn parse_movie_title_and_year(raw_title: &str) -> (String, Option<u16>) {
+    let base = strip_leading_bracket_tags(strip_backup_version_suffix(raw_title));
+    let normalized = base.replace(['.', '_'], " ");
+    let mut words: Vec<String> = Vec::new();
+    let mut year: Option<u16> = None;
+
     for token in normalized.split_whitespace() {
-        let trimmed = token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '-'));
+        let trimmed = token.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']'));
         if trimmed.is_empty() {
             continue;
         }
+        // Preserve standalone hyphen between words (e.g. `Now You See Me - Now You Don't`)
+        if trimmed == "-" {
+            if !words.is_empty() && words.last().map(|s| s.as_str()) != Some("-") {
+                words.push("-".into());
+            }
+            continue;
+        }
         let lower = trimmed.to_lowercase();
-        if NOISE_TAGS.contains(&lower.as_str()) {
+        let lower_clean = lower.trim_matches('-');
+        if NOISE_TAGS.contains(&lower_clean) {
             break;
         }
-        // Stop at 4-digit release year if we already have at least one title word.
         if !words.is_empty()
             && trimmed.len() == 4
             && trimmed.chars().all(|c| c.is_ascii_digit())
             && (trimmed.starts_with("19") || trimmed.starts_with("20"))
         {
+            year = trimmed.parse::<u16>().ok();
             break;
         }
-        words.push(trimmed);
+        words.push(trimmed.to_string());
     }
-    words.join(" ")
+
+    while words.last().map(|s| s.as_str()) == Some("-") {
+        words.pop();
+    }
+
+    let clean = words.join(" ").trim().to_string();
+    let final_title = if clean.is_empty() {
+        base.replace(['.', '_'], " ").trim().to_string()
+    } else {
+        clean
+    };
+    (final_title, year)
+}
+
+/// Formats a clean display title for a movie (e.g. `F1 (2025)` or `Spider-Man Brand New Day (2026)`).
+pub fn format_movie_display_title(raw_title: &str) -> String {
+    let (title, year) = parse_movie_title_and_year(raw_title);
+    match year {
+        Some(y) => format!("{title} ({y})"),
+        None => title,
+    }
+}
+
+/// Produces a punctuation/case-insensitive canonical deduplication key for movies
+/// (e.g. `Now You See Me - Now You Don't (2025)` and `Now.You.See.Me.Now.You.Dont.2025.1080p...`
+/// both normalize to `nowyouseemenowyoudont::2025`).
+pub fn movie_dedup_key(raw_title: &str) -> String {
+    let (title, year) = parse_movie_title_and_year(raw_title);
+    let norm: String = title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    match year {
+        Some(y) => format!("{norm}::{y}"),
+        None => norm,
+    }
+}
+
+/// Cleans a movie or generic title for public metadata/artwork search (strips year, quality tags).
+pub fn clean_search_title(raw_title: &str) -> String {
+    parse_movie_title_and_year(raw_title).0
 }
 
 #[cfg(test)]

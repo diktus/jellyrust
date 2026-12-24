@@ -627,6 +627,59 @@ impl GoogleDriveService {
 
         Ok(String::from_utf8_lossy(&bytes).to_string())
     }
+
+    pub async fn download_bytes(
+        &self,
+        file_id: &str,
+        max_bytes: usize,
+    ) -> AppResult<(Vec<u8>, String)> {
+        let token = self.get_access_token().await?;
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?alt=media&supportsAllDrives=true"
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::ServiceUnavailable(format!("Google Drive binary fetch failed: {e}"))
+            })?;
+
+        if !resp.status().is_success() {
+            return Err(AppError::NotFound(format!(
+                "Google Drive file '{file_id}' could not be downloaded ({})",
+                resp.status()
+            )));
+        }
+
+        if let Some(len) = resp.content_length() {
+            if len as usize > max_bytes {
+                return Err(AppError::BadRequest(
+                    "Google Drive file exceeds maximum allowed cache size".into(),
+                ));
+            }
+        }
+
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("image/jpeg")
+            .to_string();
+
+        let bytes = resp.bytes().await.map_err(|e| {
+            AppError::Internal(format!("Failed reading Google Drive file bytes: {e}"))
+        })?;
+        if bytes.len() > max_bytes {
+            return Err(AppError::BadRequest(
+                "Google Drive file exceeds maximum allowed cache size".into(),
+            ));
+        }
+
+        Ok((bytes.to_vec(), content_type))
+    }
 }
 
 fn url_encode_component(input: &str) -> String {

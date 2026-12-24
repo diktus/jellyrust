@@ -172,6 +172,28 @@ impl PublicArtworkFetcher {
         self.enabled
     }
 
+    pub async fn save_bytes_to_cache(
+        &self,
+        cache_key: &str,
+        bytes: &[u8],
+        content_type: &str,
+    ) -> Option<PathBuf> {
+        if bytes.is_empty() || bytes.len() > MAX_ARTWORK_BYTES {
+            return None;
+        }
+        tokio::fs::create_dir_all(&self.cache_dir).await.ok()?;
+        let ext = if content_type.contains("png") {
+            "png"
+        } else if content_type.contains("webp") {
+            "webp"
+        } else {
+            "jpg"
+        };
+        let target = self.cache_dir.join(format!("{cache_key}.{ext}"));
+        tokio::fs::write(&target, bytes).await.ok()?;
+        Some(target)
+    }
+
     pub async fn download_to_cache(&self, cache_key: &str, url: &str) -> Option<PathBuf> {
         tokio::fs::create_dir_all(&self.cache_dir).await.ok()?;
         let resp = self.http.get(url).send().await.ok()?;

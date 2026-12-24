@@ -118,14 +118,15 @@ pub async fn scan_library_route(
         ));
     }
 
-    let row = sqlx::query_as::<_, (String,)>("SELECT path FROM libraries WHERE id = ?")
+    let row = sqlx::query_as::<_, (String, String)>("SELECT path, kind FROM libraries WHERE id = ?")
         .bind(&id)
         .fetch_optional(&state.pool)
         .await?;
 
-    let Some((path,)) = row else {
+    let Some((path, kind_str)) = row else {
         return Err(AppError::NotFound("Library not found".into()));
     };
+    let lib_kind = LibraryKind::from_str_lossy(&kind_str);
 
     let report = if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
         gdrive::scanner::scan_gdrive_library(
@@ -133,6 +134,7 @@ pub async fn scan_library_route(
             &state.gdrive,
             &state.artwork,
             &id,
+            lib_kind,
             &folder_id,
         )
         .await?
