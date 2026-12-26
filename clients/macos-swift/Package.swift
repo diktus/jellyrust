@@ -27,7 +27,17 @@ let package = Package(
             cSettings: [
                 .unsafeFlags([
                     "-I/opt/homebrew/include",
+                    "-I/opt/homebrew/opt/mpv/include",
                     "-I/usr/local/include",
+                    "-I/usr/local/opt/mpv/include",
+                ]),
+            ],
+            swiftSettings: [
+                .unsafeFlags([
+                    "-Xcc", "-I/opt/homebrew/include",
+                    "-Xcc", "-I/opt/homebrew/opt/mpv/include",
+                    "-Xcc", "-I/usr/local/include",
+                    "-Xcc", "-I/usr/local/opt/mpv/include",
                 ]),
             ],
             linkerSettings: [
@@ -38,7 +48,9 @@ let package = Package(
                 .linkedFramework("CoreFoundation"),
                 .unsafeFlags([
                     "-L/opt/homebrew/lib",
+                    "-L/opt/homebrew/opt/mpv/lib",
                     "-L/usr/local/lib",
+                    "-L/usr/local/opt/mpv/lib",
                     "-lmpv",
                 ]),
             ]
