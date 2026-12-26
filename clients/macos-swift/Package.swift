@@ -25,7 +25,7 @@ let ldFlags = candidateLibDirs.map { "-L\($0)" } + ["-lmpv"]
 let package = Package(
     name: "JellyRustMac",
     platforms: [
-        .macOS(.v15),
+        .macOS("15.0"),
     ],
     products: [
         .executable(name: "JellyRustMac", targets: ["JellyRustMac"]),
