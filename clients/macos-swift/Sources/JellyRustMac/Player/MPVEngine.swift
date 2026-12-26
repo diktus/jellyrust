@@ -204,36 +204,34 @@ final class MPVOpenGLLayer: CAOpenGLLayer {
 
 final class MPVVideoNSView: NSView {
     weak var engine: MPVEngine?
+    let glLayer: MPVOpenGLLayer
     var onSingleClick: (() -> Void)?
     var onDoubleClick: (() -> Void)?
     var onMouseMoved: (() -> Void)?
     private var trackingAreaRef: NSTrackingArea?
 
-    /// Pass `engine` BEFORE enabling `wantsLayer` so `makeBackingLayer()` immediately binds the engine.
+    /// AppKit layer-hosting view: assign `self.layer = glLayer` BEFORE setting `wantsLayer = true`.
     init(engine: MPVEngine) {
         self.engine = engine
+        self.glLayer = MPVOpenGLLayer()
+        self.glLayer.engine = engine
         super.init(frame: .zero)
-        wantsLayer = true
-        autoresizingMask = [.width, .height]
+        self.layer = glLayer
+        self.wantsLayer = true
+        self.layerContentsRedrawPolicy = .duringViewResize
+        self.autoresizingMask = [.width, .height]
+        engine.bindLayer(glLayer)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override func makeBackingLayer() -> CALayer {
-        let layer = MPVOpenGLLayer()
-        layer.engine = engine
-        layer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        engine?.bindLayer(layer)
-        return layer
-    }
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard let glLayer = layer as? MPVOpenGLLayer else { return }
         glLayer.engine = engine
         glLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        glLayer.frame = bounds
         engine?.bindLayer(glLayer)
         // Kick initial Core Animation display pass so copyCGLContext + mpv_render_context_create run immediately
         glLayer.setNeedsDisplay()
@@ -241,16 +239,17 @@ final class MPVVideoNSView: NSView {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        if let glLayer = layer as? MPVOpenGLLayer {
-            glLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-            glLayer.setNeedsDisplay()
-        }
+        glLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        glLayer.setNeedsDisplay()
     }
 
     override func layout() {
         super.layout()
-        layer?.frame = bounds
-        layer?.setNeedsDisplay()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        glLayer.frame = bounds
+        CATransaction.commit()
+        glLayer.setNeedsDisplay()
     }
 
     override func updateTrackingAreas() {
@@ -301,21 +300,17 @@ struct MPVVideoView: NSViewRepresentable {
         nsView.onSingleClick = onSingleClick
         nsView.onDoubleClick = onDoubleClick
         nsView.onMouseMoved = onMouseMoved
-        if let glLayer = nsView.layer as? MPVOpenGLLayer {
-            if glLayer.engine !== engine {
-                glLayer.engine = engine
-                engine.bindLayer(glLayer)
-            }
-            if !engine.hasRenderContext {
-                glLayer.setNeedsDisplay()
-            }
+        if nsView.glLayer.engine !== engine {
+            nsView.glLayer.engine = engine
+            engine.bindLayer(nsView.glLayer)
+        }
+        if !engine.hasRenderContext {
+            nsView.glLayer.setNeedsDisplay()
         }
     }
 
     static func dismantleNSView(_ nsView: MPVVideoNSView, coordinator: ()) {
-        if let glLayer = nsView.layer as? MPVOpenGLLayer {
-            glLayer.engine = nil
-        }
+        nsView.glLayer.engine = nil
         nsView.engine = nil
     }
 }
@@ -327,6 +322,7 @@ final class MPVEngine {
     var isPaused: Bool = false
     var isBuffering: Bool = true
     var isLoaded: Bool = false
+    var loadingDetail: String = "Menyiapkan pemutar libmpv..."
     var duration: Double = 0
     var position: Double = 0
     var volume: Double = 100
@@ -391,7 +387,6 @@ final class MPVEngine {
         setOption("demuxer-readahead-secs", "20")
         setOption("network-timeout", "30")
         setOption("force-seekable", "yes")
-        setOption("demuxer-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
         setOption("sub-auto", "no")
         setOption("sub-font-size", "44")
         setOption("sub-border-size", "2.5")
@@ -413,6 +408,11 @@ final class MPVEngine {
             return
         }
 
+        // CRITICAL: Register wakeup callback BEFORE observing properties AND drain initial queue once!
+        // In libmpv, wakeup callback only fires on empty -> non-empty queue transitions.
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        mpv_set_wakeup_callback(handle, mpvWakeupCallback, selfPtr)
+
         // Observe playback & track properties
         mpv_observe_property(handle, 1, "pause", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 2, "paused-for-cache", MPV_FORMAT_FLAG)
@@ -427,8 +427,7 @@ final class MPVEngine {
         mpv_observe_property(handle, 11, "eof-reached", MPV_FORMAT_FLAG)
         mpv_observe_property(handle, 12, "core-idle", MPV_FORMAT_FLAG)
 
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        mpv_set_wakeup_callback(handle, mpvWakeupCallback, selfPtr)
+        scheduleEventDrain()
     }
 
     deinit {
@@ -625,6 +624,7 @@ final class MPVEngine {
             self.errorMessage = nil
             self.isBuffering = true
             self.isLoaded = false
+            self.loadingDetail = "Menghubungkan ke server Direct Play..."
             self.eofReached = false
             self.audioTracks = []
             self.subtitleTracks = []
@@ -666,19 +666,19 @@ final class MPVEngine {
         pendingServerSubtitles = req.serverSubtitles
         serverSubtitlesAttached = false
 
-        // URL already carries ?api_key=<token>; attach single clean X-Emby-Token header as well
-        if let token = req.headers["X-Emby-Token"], !token.isEmpty {
-            mpv_set_property_string(mpv, "http-header-fields", "X-Emby-Token: \(token)")
-        }
-
         if req.startPosition > 1.0 {
             mpv_set_property_string(mpv, "start", String(format: "%.2f", req.startPosition))
         } else {
             mpv_set_property_string(mpv, "start", "none")
         }
 
+        print("[libmpv] loadfile -> \(req.url.path)")
+        Task { @MainActor [weak self] in
+            self?.loadingDetail = "Membuka stream media..."
+        }
         command(["loadfile", req.url.absoluteString, "replace"])
         setFlagProperty("pause", false)
+        scheduleEventDrain()
     }
 
     func togglePlayPause() {
@@ -853,15 +853,27 @@ final class MPVEngine {
                 return
             case MPV_EVENT_SHUTDOWN:
                 return
+            case MPV_EVENT_START_FILE:
+                print("[libmpv] START_FILE")
+                Task { @MainActor [weak self] in
+                    self?.loadingDetail = "Membaca header & index video..."
+                }
             case MPV_EVENT_LOG_MESSAGE:
                 if let logPtr = event.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
                     let log = logPtr.pointee
                     if let prefix = log.prefix, let text = log.text {
+                        let lvl = log.level.map { String(cString: $0) } ?? ""
                         let line = "[\(String(cString: prefix))] \(String(cString: text))".trimmingCharacters(in: .whitespacesAndNewlines)
-                        print("[libmpv] \(line)")
+                        print("[libmpv:\(lvl)] \(line)")
+                        if lvl == "error" || lvl == "fatal" {
+                            Task { @MainActor [weak self] in
+                                self?.loadingDetail = line
+                            }
+                        }
                     }
                 }
             case MPV_EVENT_FILE_LOADED:
+                print("[libmpv] FILE_LOADED")
                 handleFileLoaded()
             case MPV_EVENT_PLAYBACK_RESTART:
                 Task { @MainActor [weak self] in

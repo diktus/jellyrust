@@ -103,13 +103,15 @@ struct PlayerView: View {
 
             // Buffering Indicator
             if engine.isBuffering && engine.errorMessage == nil {
-                VStack(spacing: 12) {
+                VStack(spacing: 10) {
                     ProgressView()
                         .controlSize(.large)
                         .tint(CinemaColors.accentCyanBright)
-                    Text("Memuat stream Direct Play...")
+                    Text(engine.loadingDetail)
                         .font(.caption.bold())
-                        .foregroundStyle(.white.opacity(0.88))
+                        .foregroundStyle(.white.opacity(0.90))
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 360)
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 16)

@@ -201,53 +201,64 @@ final class PosterCache: @unchecked Sendable {
         }
     }
 
+    private func getOrCreateInFlightTask(
+        for key: String,
+        create: () -> Task<NSImage?, Never>
+    ) -> (Task<NSImage?, Never>, Bool) {
+        lock.withLock {
+            if let existing = inFlight[key] {
+                return (existing, false)
+            }
+            let created = create()
+            inFlight[key] = created
+            return (created, true)
+        }
+    }
+
+    private func removeInFlightTask(for key: String) {
+        lock.withLock {
+            _ = inFlight.removeValue(forKey: key)
+        }
+    }
+
     func loadImage(for url: URL, maxPixelSize: Int = 480) async -> NSImage? {
         let key = cacheKey(url: url, maxPixelSize: maxPixelSize)
         if let hit = memoryCache.object(forKey: key as NSString) {
             return hit
         }
 
-        lock.lock()
-        if let existing = inFlight[key] {
-            lock.unlock()
-            return await existing.value
-        }
+        let (task, isOwner) = getOrCreateInFlightTask(for: key) {
+            Task<NSImage?, Never> { [weak self] in
+                guard let self else { return nil }
+                let diskURL = self.diskFileURL(for: key)
 
-        let task = Task<NSImage?, Never> { [weak self] in
-            guard let self else { return nil }
-            let diskURL = self.diskFileURL(for: key)
+                if let diskData = try? Data(contentsOf: diskURL),
+                   let img = Self.decodeDownsampled(data: diskData, maxPixelSize: maxPixelSize) {
+                    self.storeInMemory(img, key: key)
+                    return img
+                }
 
-            if let diskData = try? Data(contentsOf: diskURL),
-               let img = Self.decodeDownsampled(data: diskData, maxPixelSize: maxPixelSize) {
-                self.storeInMemory(img, key: key)
-                return img
-            }
-
-            do {
-                let (data, response) = try await self.session.data(from: url)
-                if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                do {
+                    let (data, response) = try await self.session.data(from: url)
+                    if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                        return nil
+                    }
+                    guard let img = Self.decodeDownsampled(data: data, maxPixelSize: maxPixelSize) else {
+                        return nil
+                    }
+                    try? data.write(to: diskURL, options: .atomic)
+                    self.storeInMemory(img, key: key)
+                    return img
+                } catch {
                     return nil
                 }
-                guard let img = Self.decodeDownsampled(data: data, maxPixelSize: maxPixelSize) else {
-                    return nil
-                }
-                try? data.write(to: diskURL, options: .atomic)
-                self.storeInMemory(img, key: key)
-                return img
-            } catch {
-                return nil
             }
         }
-
-        inFlight[key] = task
-        lock.unlock()
 
         let result = await task.value
-
-        lock.lock()
-        inFlight.removeValue(forKey: key)
-        lock.unlock()
-
+        if isOwner {
+            removeInFlightTask(for: key)
+        }
         return result
     }
 
