@@ -346,6 +346,7 @@ final class MPVEngine {
     private weak var glLayer: MPVOpenGLLayer?
 
     private let renderLock = NSLock()
+    private let redrawLock = NSLock()
     private let mpvQueue = DispatchQueue(label: "dev.jellyrust.mpv.events", qos: .userInitiated)
     private var isShuttingDown = false
     private var redrawScheduled = false
@@ -444,41 +445,51 @@ final class MPVEngine {
 
     func attachRenderContext(cglContext ctx: CGLContextObj, layer: MPVOpenGLLayer) {
         renderLock.lock()
-        let deferred = attachRenderContextLocked(cglContext: ctx, layer: layer)
-        renderLock.unlock()
-
-        if let deferred {
-            executeLoad(deferred)
+        guard !isShuttingDown, let mpvHandle = mpv else {
+            renderLock.unlock()
+            return
         }
-    }
-
-    /// Must be called while holding `renderLock`. Returns any deferred load request once context is ready.
-    private func attachRenderContextLocked(
-        cglContext ctx: CGLContextObj,
-        layer: MPVOpenGLLayer
-    ) -> PendingLoadRequest? {
-        guard !isShuttingDown, let mpvHandle = mpv else { return nil }
         glLayer = layer
 
         // Reuse if already attached to the exact same CGLContext
         if renderCtx != nil && cglContext == ctx {
             let deferred = pendingLoad
             pendingLoad = nil
-            return deferred
-        }
-
-        // If a previous context existed, free it cleanly before creating a new one
-        if let existingRC = renderCtx {
-            mpv_render_context_set_update_callback(existingRC, nil, nil)
-            if let oldCtx = cglContext {
-                CGLSetCurrentContext(oldCtx)
+            renderLock.unlock()
+            if let deferred {
+                executeLoad(deferred)
             }
-            mpv_render_context_free(existingRC)
-            renderCtx = nil
+            return
         }
 
-        cglContext = ctx
-        CGLSetCurrentContext(ctx)
+        // Extract any previous render context to free it OUTSIDE renderLock
+        let existingRC = renderCtx
+        let existingCtx = cglContext
+        renderCtx = nil
+        cglContext = nil
+        renderLock.unlock()
+
+        if let existingRC {
+            mpv_render_context_set_update_callback(existingRC, nil, nil)
+            if let existingCtx {
+                let prevCtx = CGLGetCurrentContext()
+                _ = CGLLockContext(existingCtx)
+                _ = CGLSetCurrentContext(existingCtx)
+                mpv_render_context_free(existingRC)
+                _ = CGLSetCurrentContext(prevCtx)
+                _ = CGLUnlockContext(existingCtx)
+                CGLReleaseContext(existingCtx)
+            } else {
+                mpv_render_context_free(existingRC)
+            }
+        } else if let existingCtx {
+            CGLReleaseContext(existingCtx)
+        }
+
+        // Create libmpv OpenGL render context OUTSIDE renderLock to prevent lock inversion
+        let prevCtx = CGLGetCurrentContext()
+        _ = CGLLockContext(ctx)
+        _ = CGLSetCurrentContext(ctx)
 
         var rc: OpaquePointer?
         let status: CInt = "opengl".withCString { apiTypePtr in
@@ -501,21 +512,45 @@ final class MPVEngine {
             }
         }
 
-        if status < 0 || rc == nil {
+        _ = CGLSetCurrentContext(prevCtx)
+        _ = CGLUnlockContext(ctx)
+
+        guard status >= 0, let newRC = rc else {
             let msg = String(cString: mpv_error_string(status))
             Task { @MainActor [weak self] in
                 self?.errorMessage = "Gagal membuat OpenGL render context libmpv: \(msg)"
             }
-            return nil
+            return
         }
 
-        renderCtx = rc
-        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
-        mpv_render_context_set_update_callback(rc, mpvRenderUpdateCallback, selfPtr)
+        renderLock.lock()
+        if isShuttingDown {
+            renderLock.unlock()
+            let savedCtx = CGLGetCurrentContext()
+            _ = CGLLockContext(ctx)
+            _ = CGLSetCurrentContext(ctx)
+            mpv_render_context_free(newRC)
+            _ = CGLSetCurrentContext(savedCtx)
+            _ = CGLUnlockContext(ctx)
+            return
+        }
 
+        _ = CGLRetainContext(ctx)
+        cglContext = ctx
+        renderCtx = newRC
+        glLayer = layer
         let deferred = pendingLoad
         pendingLoad = nil
-        return deferred
+        renderLock.unlock()
+
+        // CRITICAL: Register update callback AFTER releasing renderLock.
+        // libmpv can invoke mpvRenderUpdateCallback synchronously on this thread.
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        mpv_render_context_set_update_callback(newRC, mpvRenderUpdateCallback, selfPtr)
+
+        if let deferred {
+            executeLoad(deferred)
+        }
     }
 
     func ensureRenderContextAndRender(
@@ -525,19 +560,24 @@ final class MPVEngine {
         scale: CGFloat
     ) {
         renderLock.lock()
-        var deferred: PendingLoadRequest? = nil
-        if !isShuttingDown && (renderCtx == nil || cglContext != ctx) {
-            deferred = attachRenderContextLocked(cglContext: ctx, layer: layer)
+        let needsAttach = !isShuttingDown && (renderCtx == nil || cglContext != ctx)
+        renderLock.unlock()
+
+        if needsAttach {
+            attachRenderContext(cglContext: ctx, layer: layer)
         }
 
+        renderLock.lock()
         guard !isShuttingDown, let rc = renderCtx else {
             renderLock.unlock()
             glClearColor(0, 0, 0, 1)
             glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
             return
         }
+        renderLock.unlock()
 
-        CGLSetCurrentContext(ctx)
+        _ = CGLLockContext(ctx)
+        _ = CGLSetCurrentContext(ctx)
         _ = mpv_render_context_update(rc)
 
         var drawFbo: GLint = 0
@@ -556,21 +596,21 @@ final class MPVEngine {
         fbo.internal_format = 0
 
         var flipY: CInt = 1
+        var blockForTargetTime: CInt = 0
         withUnsafeMutablePointer(to: &fbo) { fboPtr in
             withUnsafeMutablePointer(to: &flipY) { flipPtr in
-                var params: [mpv_render_param] = [
-                    mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: fboPtr),
-                    mpv_render_param(type: MPV_RENDER_PARAM_FLIP_Y, data: flipPtr),
-                    mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil),
-                ]
-                mpv_render_context_render(rc, &params)
+                withUnsafeMutablePointer(to: &blockForTargetTime) { blockPtr in
+                    var params: [mpv_render_param] = [
+                        mpv_render_param(type: MPV_RENDER_PARAM_OPENGL_FBO, data: fboPtr),
+                        mpv_render_param(type: MPV_RENDER_PARAM_FLIP_Y, data: flipPtr),
+                        mpv_render_param(type: MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME, data: blockPtr),
+                        mpv_render_param(type: MPV_RENDER_PARAM_INVALID, data: nil),
+                    ]
+                    mpv_render_context_render(rc, &params)
+                }
             }
         }
-        renderLock.unlock()
-
-        if let deferred {
-            executeLoad(deferred)
-        }
+        _ = CGLUnlockContext(ctx)
     }
 
     func reportSwap() {
@@ -582,19 +622,24 @@ final class MPVEngine {
         }
     }
 
+    /// Invoked from libmpv's update callback on arbitrary threads while libmpv holds internal locks.
+    /// Must NEVER acquire `renderLock` or call any libmpv API directly.
     fileprivate func scheduleFrameRedraw() {
-        renderLock.lock()
-        if isShuttingDown || redrawScheduled {
-            renderLock.unlock()
+        redrawLock.lock()
+        if redrawScheduled {
+            redrawLock.unlock()
             return
         }
         redrawScheduled = true
-        renderLock.unlock()
+        redrawLock.unlock()
 
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.renderLock.lock()
+            self.redrawLock.lock()
             self.redrawScheduled = false
+            self.redrawLock.unlock()
+
+            self.renderLock.lock()
             let layer = self.glLayer
             let active = !self.isShuttingDown && self.renderCtx != nil
             self.renderLock.unlock()
@@ -661,24 +706,27 @@ final class MPVEngine {
     }
 
     private func executeLoad(_ req: PendingLoadRequest) {
-        guard let mpv else { return }
+        mpvQueue.async { [weak self] in
+            guard let self, let handle = self.activeMpvHandle() else { return }
 
-        pendingServerSubtitles = req.serverSubtitles
-        serverSubtitlesAttached = false
+            self.pendingServerSubtitles = req.serverSubtitles
+            self.serverSubtitlesAttached = false
 
-        if req.startPosition > 1.0 {
-            mpv_set_property_string(mpv, "start", String(format: "%.2f", req.startPosition))
-        } else {
-            mpv_set_property_string(mpv, "start", "none")
+            if req.startPosition > 1.0 {
+                mpv_set_property_string(handle, "start", String(format: "%.2f", req.startPosition))
+            } else {
+                mpv_set_property_string(handle, "start", "none")
+            }
+
+            print("[libmpv] loadfile -> \(req.url.path)")
+            Task { @MainActor [weak self] in
+                self?.loadingDetail = "Membuka stream media..."
+            }
+            self.commandNow(handle, ["loadfile", req.url.absoluteString, "replace"])
+            var flag: CInt = 0
+            _ = mpv_set_property(handle, "pause", MPV_FORMAT_FLAG, &flag)
+            self.drainEvents()
         }
-
-        print("[libmpv] loadfile -> \(req.url.path)")
-        Task { @MainActor [weak self] in
-            self?.loadingDetail = "Membuka stream media..."
-        }
-        command(["loadfile", req.url.absoluteString, "replace"])
-        setFlagProperty("pause", false)
-        scheduleEventDrain()
     }
 
     func togglePlayPause() {
@@ -814,12 +862,18 @@ final class MPVEngine {
         if let rc {
             mpv_render_context_set_update_callback(rc, nil, nil)
             if let ctx {
-                CGLSetCurrentContext(ctx)
+                let prevCtx = CGLGetCurrentContext()
+                _ = CGLLockContext(ctx)
+                _ = CGLSetCurrentContext(ctx)
+                mpv_render_context_free(rc)
+                _ = CGLSetCurrentContext(prevCtx)
+                _ = CGLUnlockContext(ctx)
+                CGLReleaseContext(ctx)
+            } else {
+                mpv_render_context_free(rc)
             }
-            mpv_render_context_free(rc)
-            if ctx != nil {
-                CGLSetCurrentContext(nil)
-            }
+        } else if let ctx {
+            CGLReleaseContext(ctx)
         }
 
         if let mpvHandle {
@@ -1094,51 +1148,69 @@ final class MPVEngine {
 
     // MARK: - Low-level libmpv C Interop Helpers
 
+    private func activeMpvHandle() -> OpaquePointer? {
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        return isShuttingDown ? nil : mpv
+    }
+
     private func setOption(_ name: String, _ value: String) {
         guard let mpv else { return }
         _ = mpv_set_option_string(mpv, name, value)
     }
 
     private func setStringProperty(_ name: String, _ value: String) {
-        guard let mpv else { return }
-        _ = mpv_set_property_string(mpv, name, value)
+        mpvQueue.async { [weak self] in
+            guard let handle = self?.activeMpvHandle() else { return }
+            _ = mpv_set_property_string(handle, name, value)
+        }
     }
 
     private func setFlagProperty(_ name: String, _ value: Bool) {
-        guard let mpv else { return }
-        var flag: CInt = value ? 1 : 0
-        _ = mpv_set_property(mpv, name, MPV_FORMAT_FLAG, &flag)
+        mpvQueue.async { [weak self] in
+            guard let handle = self?.activeMpvHandle() else { return }
+            var flag: CInt = value ? 1 : 0
+            _ = mpv_set_property(handle, name, MPV_FORMAT_FLAG, &flag)
+        }
     }
 
     private func setDoubleProperty(_ name: String, _ value: Double) {
-        guard let mpv else { return }
-        var d = value
-        _ = mpv_set_property(mpv, name, MPV_FORMAT_DOUBLE, &d)
+        mpvQueue.async { [weak self] in
+            guard let handle = self?.activeMpvHandle() else { return }
+            var d = value
+            _ = mpv_set_property(handle, name, MPV_FORMAT_DOUBLE, &d)
+        }
     }
 
     private func getStringProperty(_ name: String) -> String? {
-        guard let mpv else { return nil }
-        guard let cStr = mpv_get_property_string(mpv, name) else { return nil }
+        guard let handle = activeMpvHandle() else { return nil }
+        guard let cStr = mpv_get_property_string(handle, name) else { return nil }
         defer { mpv_free(cStr) }
         return String(cString: cStr)
     }
 
     private func getIntProperty(_ name: String) -> Int? {
-        guard let mpv else { return nil }
+        guard let handle = activeMpvHandle() else { return nil }
         var val: Int64 = 0
-        let err = mpv_get_property(mpv, name, MPV_FORMAT_INT64, &val)
+        let err = mpv_get_property(handle, name, MPV_FORMAT_INT64, &val)
         return err >= 0 ? Int(val) : nil
     }
 
     private func getDoubleProperty(_ name: String) -> Double? {
-        guard let mpv else { return nil }
+        guard let handle = activeMpvHandle() else { return nil }
         var val: Double = 0
-        let err = mpv_get_property(mpv, name, MPV_FORMAT_DOUBLE, &val)
+        let err = mpv_get_property(handle, name, MPV_FORMAT_DOUBLE, &val)
         return (err >= 0 && val.isFinite) ? val : nil
     }
 
     private func command(_ args: [String]) {
-        guard let mpv else { return }
+        mpvQueue.async { [weak self] in
+            guard let self, let handle = self.activeMpvHandle() else { return }
+            self.commandNow(handle, args)
+        }
+    }
+
+    private func commandNow(_ handle: OpaquePointer, _ args: [String]) {
         var cStrings: [UnsafeMutablePointer<CChar>?] = args.map { strdup($0) }
         cStrings.append(nil)
         defer {
@@ -1148,7 +1220,7 @@ final class MPVEngine {
         }
         var constPtrs: [UnsafePointer<CChar>?] = cStrings.map { $0.map { UnsafePointer($0) } }
         _ = constPtrs.withUnsafeMutableBufferPointer { buf in
-            mpv_command_async(mpv, 0, buf.baseAddress)
+            mpv_command_async(handle, 0, buf.baseAddress)
         }
     }
 }
