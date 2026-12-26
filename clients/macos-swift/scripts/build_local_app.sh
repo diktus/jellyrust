@@ -72,10 +72,22 @@ PLIST
 
 echo "==> Membundle libmpv & dependensi dylib ke JellyRust.app..."
 python3 "$SCRIPT_DIR/bundle_mpv.py" "$APP_DIR"
-codesign --force --deep --sign - "$APP_DIR"
+
+SIGN_ID="-"
+if command -v security >/dev/null 2>&1; then
+  DETECTED_ID="$(security find-identity -v -p codesigning 2>/dev/null | grep -E 'Apple Development|Developer ID Application' | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/' || true)"
+  if [ -n "$DETECTED_ID" ]; then
+    SIGN_ID="$DETECTED_ID"
+    echo "==> Menandatangani dengan sertifikat stabil: $SIGN_ID"
+  else
+    echo "==> Menandatangani ad-hoc (-) [Tips: toggle OFF lalu ON di Local Network jika macOS 15 memblokir]"
+  fi
+fi
+
+codesign --force --deep --sign "$SIGN_ID" "$APP_DIR"
 
 echo ""
 echo "Selesai! Aplikasi tersedia di:"
 echo "  $APP_DIR"
-echo "Untuk memasang ke /Applications:"
-echo "  rm -rf /Applications/JellyRust.app && cp -R \"$APP_DIR\" /Applications/JellyRust.app && open /Applications/JellyRust.app"
+echo "Untuk memasang ke /Applications (dan hapus salinan build agar tidak bentrok izin Local Network macOS 15):"
+echo "  rm -rf /Applications/JellyRust.app && mv \"$APP_DIR\" /Applications/JellyRust.app && open /Applications/JellyRust.app"
