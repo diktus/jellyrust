@@ -277,11 +277,21 @@ final class PosterCache: @unchecked Sendable {
 /// Drop-in cached replacement for SwiftUI `AsyncImage` that eliminates flicker and redundant re-fetches.
 struct CachedPosterView<Fallback: View>: View {
     let url: URL?
-    var maxPixelSize: Int = 480
-    @ViewBuilder let fallback: () -> Fallback
+    let maxPixelSize: Int
+    let fallback: () -> Fallback
 
     @State private var loadedImage: NSImage? = nil
     @State private var loadedURL: URL? = nil
+
+    init(
+        url: URL?,
+        maxPixelSize: Int = 480,
+        @ViewBuilder fallback: @escaping () -> Fallback
+    ) {
+        self.url = url
+        self.maxPixelSize = maxPixelSize
+        self.fallback = fallback
+    }
 
     private var displayedImage: NSImage? {
         if loadedURL == url, let loadedImage { return loadedImage }
