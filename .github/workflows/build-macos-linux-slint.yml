@@ -16,11 +16,10 @@ on:
         description: "GitHub macOS Apple Silicon runner"
         type: choice
         options:
-          - macos-14
           - macos-15
           - macos-latest
         required: false
-        default: "macos-14"
+        default: "macos-15"
 
 permissions:
   contents: write
@@ -29,7 +28,7 @@ permissions:
 jobs:
   build-macos:
     name: Build macOS Swift Client (.app + .zip + .dmg)
-    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
     steps:
       - uses: actions/checkout@v4
 
