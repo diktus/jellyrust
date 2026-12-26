@@ -26,22 +26,20 @@ jobs:
 
       - name: Install libmpv & pkg-config via Homebrew
         run: |
-          brew update
           brew install mpv pkg-config
-          export PKG_CONFIG_PATH="/opt/homebrew/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          KEG_PC="$(find /opt/homebrew/opt -maxdepth 3 -type d -name pkgconfig 2>/dev/null | paste -sd: -)"
+          FULL_PC="/opt/homebrew/lib/pkgconfig:${KEG_PC}"
+          echo "PKG_CONFIG_PATH=${FULL_PC}" >> "$GITHUB_ENV"
+          export PKG_CONFIG_PATH="${FULL_PC}"
           pkg-config --modversion mpv
           pkg-config --cflags --libs mpv
 
       - name: Build JellyRustMac with SwiftPM (Release)
         working-directory: clients/macos-swift
-        env:
-          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig
         run: swift build -c release
 
       - name: Package JellyRust.app, Bundle libmpv Dylibs, ZIP & DMG
         working-directory: clients/macos-swift
-        env:
-          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig
         run: |
           BIN_PATH="$(swift build -c release --show-bin-path)/JellyRustMac"
           BUNDLE_RES="$(swift build -c release --show-bin-path)/JellyRustMac_JellyRustMac.bundle"
