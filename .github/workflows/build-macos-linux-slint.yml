@@ -12,6 +12,15 @@ on:
         type: boolean
         required: false
         default: true
+      macos_runner:
+        description: "GitHub macOS Apple Silicon runner"
+        type: choice
+        options:
+          - macos-14
+          - macos-15
+          - macos-latest
+        required: false
+        default: "macos-14"
 
 permissions:
   contents: write
@@ -20,19 +29,14 @@ permissions:
 jobs:
   build-macos:
     name: Build macOS Swift Client (.app + .zip + .dmg)
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner || 'macos-14' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install libmpv & pkg-config via Homebrew
+      - name: Install libmpv via Homebrew
         run: |
-          brew install mpv pkg-config
-          KEG_PC="$(find /opt/homebrew/opt -maxdepth 3 -type d -name pkgconfig 2>/dev/null | paste -sd: -)"
-          FULL_PC="/opt/homebrew/lib/pkgconfig:${KEG_PC}"
-          echo "PKG_CONFIG_PATH=${FULL_PC}" >> "$GITHUB_ENV"
-          export PKG_CONFIG_PATH="${FULL_PC}"
-          pkg-config --modversion mpv
-          pkg-config --cflags --libs mpv
+          brew install mpv
+          ls -la /opt/homebrew/include/mpv/ /opt/homebrew/lib/libmpv*
 
       - name: Build JellyRustMac with SwiftPM (Release)
         working-directory: clients/macos-swift

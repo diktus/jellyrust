@@ -13,7 +13,6 @@ let package = Package(
         .systemLibrary(
             name: "CLibMPV",
             path: "Sources/CLibMPV",
-            pkgConfig: "mpv",
             providers: [
                 .brew(["mpv"]),
             ]
@@ -25,12 +24,23 @@ let package = Package(
             resources: [
                 .process("Resources"),
             ],
+            cSettings: [
+                .unsafeFlags([
+                    "-I/opt/homebrew/include",
+                    "-I/usr/local/include",
+                ]),
+            ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("OpenGL"),
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("CoreFoundation"),
+                .unsafeFlags([
+                    "-L/opt/homebrew/lib",
+                    "-L/usr/local/lib",
+                    "-lmpv",
+                ]),
             ]
         ),
     ]
