@@ -59,6 +59,8 @@ cat > "$APP_DIR/Contents/Info.plist" <<'PLIST'
   <string>15.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>JellyRust memerlukan akses jaringan lokal (LAN) untuk terhubung dan memutar film dari server JellyRust Anda.</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>

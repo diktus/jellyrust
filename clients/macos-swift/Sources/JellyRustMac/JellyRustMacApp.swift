@@ -55,7 +55,7 @@ final class JellyRustAppDelegate: NSObject, NSApplicationDelegate {
         }
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async {
-            for window in NSApp.windows {
+            for window in NSApp.windows where window.canBecomeKey {
                 window.makeKeyAndOrderFront(nil)
             }
         }
