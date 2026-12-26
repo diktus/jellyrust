@@ -24,29 +24,30 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install libmpv & pkg-config via Homebrew
+        run: |
+          brew update
+          brew install mpv pkg-config
+          export PKG_CONFIG_PATH="/opt/homebrew/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+          pkg-config --modversion mpv
+          pkg-config --cflags --libs mpv
+
       - name: Build JellyRustMac with SwiftPM (Release)
         working-directory: clients/macos-swift
+        env:
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig
         run: swift build -c release
 
-      - name: Verify AVKit & AVFoundation linkage
+      - name: Package JellyRust.app, Bundle libmpv Dylibs, ZIP & DMG
         working-directory: clients/macos-swift
-        run: |
-          BIN_PATH="$(swift build -c release --show-bin-path)/JellyRustMac"
-          echo "=== otool -L JellyRustMac ==="
-          otool -L "$BIN_PATH"
-          otool -L "$BIN_PATH" | grep -q "AVKit.framework" || { echo "ERROR: AVKit.framework not linked!"; exit 1; }
-          otool -L "$BIN_PATH" | grep -q "AVFoundation.framework" || { echo "ERROR: AVFoundation.framework not linked!"; exit 1; }
-          if otool -L "$BIN_PATH" | grep -q "_AVKit_SwiftUI"; then
-            echo "WARNING: _AVKit_SwiftUI appeared in otool -L (unused by NativeAVPlayerView, AVKit.framework is linked)"
-          fi
-
-      - name: Package JellyRust.app, ZIP & DMG
-        working-directory: clients/macos-swift
+        env:
+          PKG_CONFIG_PATH: /opt/homebrew/lib/pkgconfig
         run: |
           BIN_PATH="$(swift build -c release --show-bin-path)/JellyRustMac"
           BUNDLE_RES="$(swift build -c release --show-bin-path)/JellyRustMac_JellyRustMac.bundle"
           APP_DIR="$RUNNER_TEMP/JellyRust.app"
-          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          rm -rf "$APP_DIR"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources" "$APP_DIR/Contents/Frameworks"
           cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/JellyRustMac"
           chmod +x "$APP_DIR/Contents/MacOS/JellyRustMac"
 
@@ -80,9 +81,9 @@ jobs:
             <key>CFBundlePackageType</key>
             <string>APPL</string>
             <key>CFBundleShortVersionString</key>
-            <string>0.2.3</string>
+            <string>0.3.0</string>
             <key>CFBundleVersion</key>
-            <string>5</string>
+            <string>6</string>
             <key>LSMinimumSystemVersion</key>
             <string>14.0</string>
             <key>NSHighResolutionCapable</key>
@@ -96,7 +97,14 @@ jobs:
           </plist>
           PLIST
 
+          # Bundle libmpv + all transitive Homebrew dylibs into Contents/Frameworks & verify zero external refs
+          python3 scripts/bundle_mpv.py "$APP_DIR"
+
+          echo "=== otool -L JellyRust.app/Contents/MacOS/JellyRustMac ==="
+          otool -L "$APP_DIR/Contents/MacOS/JellyRustMac"
+
           codesign --force --deep --sign - "$APP_DIR"
+          codesign --verify --deep --strict "$APP_DIR"
 
           mkdir -p "$RUNNER_TEMP/dist-macos"
           ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$RUNNER_TEMP/dist-macos/JellyRust-macOS-arm64.zip"

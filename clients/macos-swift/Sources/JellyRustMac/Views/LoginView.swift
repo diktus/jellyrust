@@ -37,7 +37,7 @@ struct LoginView: View {
                         Text("JellyRust")
                             .font(.system(size: 24, weight: .heavy))
                             .foregroundStyle(CinemaColors.textPrimary)
-                        Text("macOS Cinema Player · Direct Play & Hardware AVKit")
+                        Text("macOS Cinema Player · Direct Play & libmpv (MKV/MP4)")
                             .font(.caption)
                             .foregroundStyle(CinemaColors.textSecondary)
                     }

@@ -204,7 +204,12 @@ struct ItemDetailView: View {
                             codecTile("Container", item.container.uppercased())
                             codecTile("Bitrate", CinemaFormat.bitrate(item.bitrate).isEmpty ? "—" : CinemaFormat.bitrate(item.bitrate))
                             codecTile("Ukuran File", CinemaFormat.bytes(item.sizeBytes).isEmpty ? "—" : CinemaFormat.bytes(item.sizeBytes))
-                            codecTile("Subtitle", item.subtitles.isEmpty ? "Tidak ada" : "\(item.subtitles.count) track (WebVTT)")
+                            codecTile(
+                                "Subtitle",
+                                item.subtitles.isEmpty
+                                    ? "Embedded / .SRT Lokal"
+                                    : "\(item.subtitles.count) Server + Embedded / .SRT"
+                            )
                             codecTile("Mode Putar", "Direct Play · HTTP 206")
                         }
 

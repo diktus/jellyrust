@@ -1,45 +1,6 @@
 import AppKit
-import AVFoundation
-import AVKit
-import CoreMedia
 import SwiftUI
-
-private struct LiveAVCodecInfo {
-    var videoCodec: String?
-    var audioCodec: String?
-    var width: Int?
-    var height: Int?
-    var frameRate: Float?
-    var bitrate: Int64?
-}
-
-/// Direct AppKit AVPlayerView wrapper (bypasses SwiftUI's _AVKit_SwiftUI bridge which crashes
-/// with getSuperclassMetadata in SwiftPM-packaged macOS apps) and enables native macOS
-/// fullscreen + Picture-in-Picture controls.
-private struct NativeAVPlayerView: NSViewRepresentable {
-    let player: AVPlayer
-
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
-        view.player = player
-        view.controlsStyle = .floating
-        view.showsFullScreenToggleButton = true
-        view.allowsPictureInPicturePlayback = true
-        view.updatesNowPlayingInfoCenter = true
-        return view
-    }
-
-    func updateNSView(_ nsView: AVPlayerView, context: Context) {
-        if nsView.player !== player {
-            nsView.player = player
-        }
-    }
-
-    static func dismantleNSView(_ nsView: AVPlayerView, coordinator: ()) {
-        nsView.player?.pause()
-        nsView.player = nil
-    }
-}
+import UniformTypeIdentifiers
 
 struct PlayerView: View {
     @Environment(AppState.self) private var state
@@ -48,234 +9,639 @@ struct PlayerView: View {
     let onClose: () -> Void
 
     @State private var mode: StreamMode = .direct
-    @State private var player: AVPlayer = AVPlayer()
-    @State private var selectedSubtitleId: String? = nil
-    @State private var timeObserver: Any? = nil
-    @State private var statusObservation: NSKeyValueObservation? = nil
-    @State private var playbackError: String? = nil
-    @State private var copiedBanner: Bool = false
+    @State private var engine = MPVEngine()
     @State private var showCodecPanel: Bool = false
-    @State private var liveCodec = LiveAVCodecInfo()
+    @State private var showControls: Bool = true
+    @State private var isScrubbing: Bool = false
+    @State private var scrubValue: Double = 0
+    @State private var isDropTargeted: Bool = false
+    @State private var hideControlsTask: Task<Void, Never>? = nil
+    @State private var progressSyncTask: Task<Void, Never>? = nil
+    @State private var keyMonitor: Any? = nil
 
     private var item: MediaItemDto { request.item }
 
     private var effectiveVideoCodec: String {
-        liveCodec.videoCodec ?? CinemaFormat.prettyCodec(item.videoCodec) ?? "Auto / Hardware"
+        if let live = engine.codecStats.videoCodec, !live.isEmpty {
+            return CinemaFormat.prettyCodec(live) ?? live.uppercased()
+        }
+        return CinemaFormat.prettyCodec(item.videoCodec) ?? "Auto / Hardware"
     }
 
     private var effectiveAudioCodec: String {
-        liveCodec.audioCodec ?? CinemaFormat.prettyCodec(item.audioCodec) ?? "Auto / Native"
+        if let live = engine.codecStats.audioCodec, !live.isEmpty {
+            let base = CinemaFormat.prettyCodec(live) ?? live.uppercased()
+            if let ch = engine.codecStats.audioChannels, ch > 0 {
+                let chLabel = ch == 6 ? "5.1" : ch == 8 ? "7.1" : ch == 2 ? "2.0" : "\(ch)ch"
+                return "\(base) \(chLabel)"
+            }
+            return base
+        }
+        return CinemaFormat.prettyCodec(item.audioCodec) ?? "Auto / Native"
     }
 
-    private var effectiveWidth: Int? { liveCodec.width ?? item.width }
-    private var effectiveHeight: Int? { liveCodec.height ?? item.height }
-    private var effectiveBitrate: Int64? { liveCodec.bitrate ?? item.bitrate }
+    private var effectiveWidth: Int? { engine.codecStats.width ?? item.width }
+    private var effectiveHeight: Int? { engine.codecStats.height ?? item.height }
+    private var effectiveBitrate: Int64? { engine.codecStats.videoBitrate ?? item.bitrate }
+
+    private var effectiveFps: Float? {
+        if let fps = engine.codecStats.fps, fps > 0 { return Float(fps) }
+        return nil
+    }
+
+    private var hwdecLabel: String {
+        guard let hw = engine.codecStats.hwdecCurrent, !hw.isEmpty, hw != "no" else {
+            return "Software (CPU)"
+        }
+        if hw.localizedCaseInsensitiveContains("videotoolbox") {
+            return "VideoToolbox (Hardware)"
+        }
+        return hw
+    }
 
     private var codecSummary: String {
         [
             CinemaFormat.resolutionTag(width: effectiveWidth, height: effectiveHeight),
-            liveCodec.videoCodec ?? CinemaFormat.prettyCodec(item.videoCodec) ?? "",
-            liveCodec.audioCodec ?? CinemaFormat.prettyCodec(item.audioCodec) ?? "",
+            effectiveVideoCodec,
+            effectiveAudioCodec,
             item.container.uppercased(),
-            mode == .direct ? "Direct Play" : "HLS",
+            mode == .direct ? "Direct Play · libmpv" : "HLS · libmpv",
         ]
         .filter { !$0.isEmpty }
         .joined(separator: " · ")
     }
 
+    private var activeSubtitleLabel: String {
+        if engine.selectedSubtitleId == 0 {
+            return "Subtitle: Mati"
+        }
+        if let track = engine.subtitleTracks.first(where: { $0.id == engine.selectedSubtitleId }) {
+            return track.displayName
+        }
+        return "Subtitle #\(engine.selectedSubtitleId)"
+    }
+
     var body: some View {
-        ZStack(alignment: .top) {
+        ZStack {
             Color.black.ignoresSafeArea()
 
-            VStack(spacing: 0) {
-                // Floating Cinema Top Bar matched with Android PlayerScreen
-                HStack(spacing: 12) {
-                    Button {
-                        Task {
-                            await syncProgress(stopped: true)
-                            cleanupPlayer()
-                            onClose()
-                        }
-                    } label: {
-                        Label("Kembali", systemImage: "chevron.left")
-                            .font(.subheadline.bold())
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.12), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+            // Native libmpv GPU Video Surface (MKV, MP4, HEVC, AV1, DTS, ASS/SRT)
+            MPVVideoView(
+                engine: engine,
+                onSingleClick: {
+                    engine.togglePlayPause()
+                    revealControlsTemporarily()
+                },
+                onDoubleClick: {
+                    toggleFullscreen()
+                },
+                onMouseMoved: {
+                    revealControlsTemporarily()
+                }
+            )
+            .ignoresSafeArea()
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.displayTitle)
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(codecSummary)
-                            .font(.caption.bold())
-                            .foregroundStyle(CinemaColors.accentCyanBright)
-                            .lineLimit(1)
-                    }
+            // Buffering Indicator
+            if engine.isBuffering && engine.errorMessage == nil {
+                VStack(spacing: 12) {
+                    ProgressView()
+                        .controlSize(.large)
+                        .tint(CinemaColors.accentCyanBright)
+                    Text("Memuat stream Direct Play...")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white.opacity(0.88))
+                }
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            }
 
+            // Status Toast (e.g. loaded .srt, delay changed, font size changed)
+            if let toast = engine.statusToast {
+                VStack {
+                    Text(toast)
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.78), in: Capsule())
+                        .overlay(Capsule().strokeBorder(CinemaColors.accentCyan.opacity(0.5), lineWidth: 1))
+                        .padding(.top, 76)
                     Spacer()
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
 
-                    Button {
-                        showCodecPanel.toggle()
-                    } label: {
-                        Label("Info Codec", systemImage: "info.circle")
-                            .font(.caption.bold())
-                            .foregroundStyle(showCodecPanel ? CinemaColors.accentCyanBright : .white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(
-                                showCodecPanel ? CinemaColors.accentCyan.opacity(0.28) : Color.white.opacity(0.12),
-                                in: Capsule()
-                            )
-                    }
-                    .buttonStyle(.plain)
-
-                    Button {
-                        Task { await copyStreamURL() }
-                    } label: {
-                        Label(copiedBanner ? "Link Disalin" : "Salin Link VLC", systemImage: copiedBanner ? "checkmark" : "link")
-                            .font(.caption.bold())
-                            .foregroundStyle(copiedBanner ? CinemaColors.watchedGreen : .white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(0.12), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    if let next = request.nextQueue.first {
-                        Button {
-                            Task {
-                                await syncProgress(stopped: true)
-                                cleanupPlayer()
-                                onPlayNext(next, Array(request.nextQueue.dropFirst()))
-                            }
-                        } label: {
-                            Label("Berikutnya", systemImage: "forward.end.fill")
-                                .font(.caption.bold())
+            // Drag & Drop .srt visual hint
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 20)
+                    .strokeBorder(CinemaColors.accentCyanBright, style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
+                    .background(CinemaColors.accentCyan.opacity(0.12), in: RoundedRectangle(cornerRadius: 20))
+                    .overlay {
+                        VStack(spacing: 10) {
+                            Image(systemName: "captions.bubble.fill")
+                                .font(.system(size: 42))
                                 .foregroundStyle(CinemaColors.accentCyanBright)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(CinemaColors.accentCyan.opacity(0.22), in: Capsule())
+                            Text("Lepas file .SRT / .VTT / .ASS untuk langsung memuat subtitle")
+                                .font(.headline)
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .padding(28)
+                    .allowsHitTesting(false)
+            }
+
+            // Playback Error Overlay (Retry only — no external player fallback needed)
+            if let err = engine.errorMessage {
+                VStack(spacing: 14) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 34))
+                        .foregroundStyle(.yellow)
+                    Text("Gagal memutar \(item.displayTitle)")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(CinemaColors.textSecondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 460)
+                    HStack(spacing: 12) {
+                        Button {
+                            Task { await loadStream() }
+                        } label: {
+                            Label("Coba Lagi", systemImage: "arrow.clockwise")
+                                .fontWeight(.bold)
+                                .foregroundStyle(CinemaColors.playWhiteInk)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 9)
+                                .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            closePlayer()
+                        } label: {
+                            Text("Kembali")
+                                .fontWeight(.semibold)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10))
                         }
                         .buttonStyle(.plain)
                     }
-
-                    if !item.subtitles.isEmpty {
-                        Picker("Subtitle", selection: $selectedSubtitleId) {
-                            Text("Sub: Mati").tag(String?.none)
-                            ForEach(item.subtitles) { sub in
-                                Text("\(sub.title) (\(sub.language))").tag(Optional(sub.id))
-                            }
-                        }
-                        .frame(width: 170)
-                    }
-
-                    if state.transcodingEnabled {
-                        Picker("Mode", selection: $mode) {
-                            ForEach(StreamMode.allCases) { m in
-                                Text(m == .direct ? "Direct" : "HLS").tag(m)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .frame(width: 140)
-                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(CinemaColors.sidebar)
-                .overlay(alignment: .bottom) { Divider().overlay(CinemaColors.border) }
+                .padding(26)
+                .background(Color(red: 0.06, green: 0.08, blue: 0.12).opacity(0.94), in: RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaColors.border, lineWidth: 1))
+            }
 
-                ZStack(alignment: .topTrailing) {
-                    NativeAVPlayerView(player: player)
-                        .frame(minWidth: 920, minHeight: 540)
-
-                    // Friendly fallback notice if AVPlayer cannot decode container (e.g. MKV/DTS)
-                    if let err = playbackError {
-                        VStack(spacing: 12) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.system(size: 32))
-                                .foregroundStyle(.yellow)
-                            Text("Format \(item.container.uppercased()) tidak didukung langsung oleh AVPlayer macOS")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            Text(err)
-                                .font(.caption)
-                                .foregroundStyle(CinemaColors.textSecondary)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: 460)
-                            Button {
-                                Task { await copyStreamURL() }
-                            } label: {
-                                Label("Salin Link Direct Stream untuk IINA / VLC", systemImage: "doc.on.doc")
-                                    .fontWeight(.bold)
-                                    .foregroundStyle(CinemaColors.playWhiteInk)
-                                    .padding(.horizontal, 18)
-                                    .padding(.vertical, 10)
-                                    .background(Color.white, in: RoundedRectangle(cornerRadius: 10))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(24)
-                        .background(Color(red: 0.06, green: 0.08, blue: 0.12).opacity(0.94), in: RoundedRectangle(cornerRadius: 16))
-                        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaColors.border, lineWidth: 1))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Floating Translucent Codec Info HUD Card
+            if showCodecPanel {
+                VStack {
+                    HStack {
+                        Spacer()
+                        codecInfoCard
+                            .padding(.top, 74)
+                            .padding(.trailing, 18)
                     }
-
-                    // Floating Translucent Codec Info HUD Card
-                    if showCodecPanel {
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Label("Info Codec & Stream", systemImage: "cpu")
-                                    .font(.subheadline.bold())
-                                    .foregroundStyle(.white)
-                                Spacer()
-                                Button {
-                                    showCodecPanel = false
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(CinemaColors.textSecondary)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            Divider().overlay(CinemaColors.border)
-                            codecRow("Video Codec", effectiveVideoCodec, highlight: true)
-                            codecRow("Audio Codec", effectiveAudioCodec, highlight: true)
-                            codecRow("Resolusi", CinemaFormat.resolutionDetail(width: effectiveWidth, height: effectiveHeight, fps: liveCodec.frameRate))
-                            codecRow("Container", item.container.uppercased())
-                            if !CinemaFormat.bitrate(effectiveBitrate).isEmpty {
-                                codecRow("Bitrate", CinemaFormat.bitrate(effectiveBitrate))
-                            }
-                            if !CinemaFormat.bytes(item.sizeBytes).isEmpty {
-                                codecRow("Ukuran File", CinemaFormat.bytes(item.sizeBytes))
-                            }
-                            if !CinemaFormat.duration(item.durationSecs).isEmpty {
-                                codecRow("Durasi", CinemaFormat.duration(item.durationSecs))
-                            }
-                            codecRow("Subtitle", item.subtitles.isEmpty ? "Tidak ada" : "\(item.subtitles.count) track (WebVTT)")
-                            codecRow("Mode Putar", mode == .direct ? "Direct Play · HTTP 206" : "HLS Transcode")
-                        }
-                        .padding(14)
-                        .frame(width: 310)
-                        .background(Color(red: 0.05, green: 0.07, blue: 0.10).opacity(0.92), in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 14)
-                                .strokeBorder(CinemaColors.accentCyan.opacity(0.45), lineWidth: 1)
-                        )
-                        .padding(16)
-                    }
+                    Spacer()
                 }
             }
+
+            // Auto-Hiding Cinema Top & Bottom HUD Controls
+            if showControls || engine.isPaused || engine.eofReached {
+                VStack(spacing: 0) {
+                    topBar
+                    Spacer()
+                    bottomBar
+                }
+                .transition(.opacity.animation(.easeInOut(duration: 0.2)))
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+            handleSubtitleDrop(providers)
         }
         .task(id: "\(item.id)-\(mode.rawValue)") {
             await loadStream()
         }
-        .onDisappear {
-            cleanupPlayer()
+        .onAppear {
+            installKeyboardMonitor()
+            startProgressSyncLoop()
+            revealControlsTemporarily()
         }
+        .onDisappear {
+            cleanupAndShutdown()
+        }
+    }
+
+    // MARK: - Top Control Bar
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                closePlayer()
+            } label: {
+                Label("Kembali", systemImage: "chevron.left")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.displayTitle)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Text(codecSummary)
+                    .font(.caption.bold())
+                    .foregroundStyle(CinemaColors.accentCyanBright)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            // Audio Track Selector Menu
+            if !engine.audioTracks.isEmpty {
+                Menu {
+                    ForEach(engine.audioTracks) { track in
+                        Button {
+                            engine.selectAudio(id: track.id)
+                        } label: {
+                            HStack {
+                                Text(track.displayName)
+                                if engine.selectedAudioId == track.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("Audio", systemImage: "waveform")
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+            }
+
+            // Subtitle Selector + Local .SRT Loader Menu
+            Menu {
+                Button {
+                    engine.selectSubtitle(id: nil)
+                } label: {
+                    HStack {
+                        Text("Matikan Subtitle")
+                        if engine.selectedSubtitleId == 0 {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+
+                if !engine.subtitleTracks.isEmpty {
+                    Divider()
+                    ForEach(engine.subtitleTracks) { track in
+                        Button {
+                            engine.selectSubtitle(id: track.id)
+                        } label: {
+                            HStack {
+                                Text(track.displayName)
+                                if engine.selectedSubtitleId == track.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Divider()
+
+                Button {
+                    openLocalSubtitlePicker()
+                } label: {
+                    Label("Muat File Subtitle (.srt / .vtt / .ass)...", systemImage: "folder.badge.plus")
+                }
+
+                Divider()
+
+                Menu("Ukuran Teks Subtitle (\(Int(engine.subtitleFontSize)) pt)") {
+                    Button("Kecil (34 pt)") { engine.setSubtitleFontSize(34) }
+                    Button("Normal (44 pt)") { engine.setSubtitleFontSize(44) }
+                    Button("Besar (54 pt)") { engine.setSubtitleFontSize(54) }
+                    Button("Sangat Besar (64 pt)") { engine.setSubtitleFontSize(64) }
+                }
+
+                Menu(String(format: "Delay Subtitle (%+.1f dtk)", engine.subtitleDelay)) {
+                    Button("Lebih Cepat -0.5 dtk") { engine.adjustSubtitleDelay(-0.5) }
+                    Button("Lebih Lambat +0.5 dtk") { engine.adjustSubtitleDelay(0.5) }
+                    Button("Reset Delay (0.0 dtk)") { engine.resetSubtitleDelay() }
+                }
+            } label: {
+                Label(
+                    engine.selectedSubtitleId == 0 ? "Subtitle" : "Sub Aktif",
+                    systemImage: engine.selectedSubtitleId == 0 ? "captions.bubble" : "captions.bubble.fill"
+                )
+                .font(.caption.bold())
+                .foregroundStyle(engine.selectedSubtitleId == 0 ? .white : CinemaColors.accentCyanBright)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .background(
+                    engine.selectedSubtitleId == 0 ? Color.white.opacity(0.14) : CinemaColors.accentCyan.opacity(0.26),
+                    in: Capsule()
+                )
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+
+            // Quick Local .SRT Load Button
+            Button {
+                openLocalSubtitlePicker()
+            } label: {
+                Label("Ganti .SRT", systemImage: "doc.text.magnifyingglass")
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.14), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Pilih file subtitle .srt / .vtt / .ass dari Mac")
+
+            // Info Codec HUD Toggle
+            Button {
+                showCodecPanel.toggle()
+            } label: {
+                Label("Info Codec", systemImage: "info.circle")
+                    .font(.caption.bold())
+                    .foregroundStyle(showCodecPanel ? CinemaColors.accentCyanBright : .white)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(
+                        showCodecPanel ? CinemaColors.accentCyan.opacity(0.28) : Color.white.opacity(0.14),
+                        in: Capsule()
+                    )
+            }
+            .buttonStyle(.plain)
+
+            // Next Episode Button
+            if let next = request.nextQueue.first {
+                Button {
+                    Task {
+                        await syncProgress(stopped: true)
+                        onPlayNext(next, Array(request.nextQueue.dropFirst()))
+                    }
+                } label: {
+                    Label("Berikutnya", systemImage: "forward.end.fill")
+                        .font(.caption.bold())
+                        .foregroundStyle(CinemaColors.accentCyanBright)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(CinemaColors.accentCyan.opacity(0.24), in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if state.transcodingEnabled {
+                Picker("Mode", selection: $mode) {
+                    ForEach(StreamMode.allCases) { m in
+                        Text(m == .direct ? "Direct" : "HLS").tag(m)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 130)
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .padding(.bottom, 22)
+        .background(
+            LinearGradient(
+                colors: [Color.black.opacity(0.86), Color.black.opacity(0.45), .clear],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
+    // MARK: - Bottom Cinema Control Bar
+
+    private var bottomBar: some View {
+        VStack(spacing: 10) {
+            // Seekbar / Scrubber
+            HStack(spacing: 12) {
+                Text(formatClock(isScrubbing ? scrubValue : engine.position))
+                    .font(.caption.monospacedDigit().bold())
+                    .foregroundStyle(.white)
+                    .frame(width: 62, alignment: .trailing)
+
+                Slider(
+                    value: Binding(
+                        get: {
+                            isScrubbing ? scrubValue : min(engine.position, max(engine.duration, 1))
+                        },
+                        set: { newValue in
+                            scrubValue = newValue
+                        }
+                    ),
+                    in: 0...max(engine.duration, 1),
+                    onEditingChanged: { editing in
+                        isScrubbing = editing
+                        if !editing {
+                            engine.seek(to: scrubValue)
+                        }
+                        revealControlsTemporarily()
+                    }
+                )
+                .tint(CinemaColors.accentCyanBright)
+
+                Text(formatClock(engine.duration))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(CinemaColors.textSecondary)
+                    .frame(width: 62, alignment: .leading)
+            }
+
+            // Transport + Volume + Speed + Fullscreen Controls
+            HStack(spacing: 14) {
+                Button {
+                    engine.seekRelative(-10)
+                    revealControlsTemporarily()
+                } label: {
+                    Image(systemName: "gobackward.10")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .help("Mundur 10 detik (←)")
+
+                Button {
+                    engine.togglePlayPause()
+                    revealControlsTemporarily()
+                } label: {
+                    Image(systemName: (engine.isPaused || engine.eofReached) ? "play.fill" : "pause.fill")
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(CinemaColors.playWhiteInk)
+                        .frame(width: 42, height: 42)
+                        .background(Color.white, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Putar / Jeda (Space)")
+
+                Button {
+                    engine.seekRelative(10)
+                    revealControlsTemporarily()
+                } label: {
+                    Image(systemName: "goforward.10")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .help("Maju 10 detik (→)")
+
+                Divider()
+                    .frame(height: 20)
+                    .overlay(Color.white.opacity(0.22))
+
+                // Volume Control
+                HStack(spacing: 8) {
+                    Button {
+                        engine.toggleMute()
+                    } label: {
+                        Image(systemName: volumeIcon)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 24)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Bisukan (M)")
+
+                    Slider(
+                        value: Binding(
+                            get: { engine.isMuted ? 0 : engine.volume },
+                            set: { newVal in
+                                if engine.isMuted && newVal > 0 { engine.toggleMute() }
+                                engine.setVolume(newVal)
+                            }
+                        ),
+                        in: 0...100
+                    )
+                    .frame(width: 100)
+                    .tint(.white)
+                }
+
+                Spacer()
+
+                // Active Subtitle Quick Pill
+                Text(activeSubtitleLabel)
+                    .font(.caption)
+                    .foregroundStyle(CinemaColors.textSecondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 260, alignment: .trailing)
+
+                // Speed Selector
+                Menu {
+                    ForEach([0.75, 1.0, 1.25, 1.5, 2.0], id: \.self) { rate in
+                        Button {
+                            engine.setSpeed(rate)
+                        } label: {
+                            HStack {
+                                Text(String(format: "%.2g×", rate))
+                                if abs(engine.speed - rate) < 0.01 {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    Text(String(format: "%.2g×", engine.speed))
+                        .font(.caption.bold())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(Color.white.opacity(0.14), in: Capsule())
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+
+                // Native macOS Fullscreen Toggle
+                Button {
+                    toggleFullscreen()
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Layar Penuh (F)")
+            }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 26)
+        .padding(.bottom, 18)
+        .background(
+            LinearGradient(
+                colors: [.clear, Color.black.opacity(0.65), Color.black.opacity(0.92)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+    }
+
+    // MARK: - Codec Info HUD Card
+
+    private var codecInfoCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("Info Codec & libmpv", systemImage: "cpu")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(.white)
+                Spacer()
+                Button {
+                    showCodecPanel = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption.bold())
+                        .foregroundStyle(CinemaColors.textSecondary)
+                }
+                .buttonStyle(.plain)
+            }
+            Divider().overlay(CinemaColors.border)
+            codecRow("Engine", "libmpv Native (MKV/MP4)")
+            codecRow("Decoder", hwdecLabel, highlight: true)
+            codecRow("Video Codec", effectiveVideoCodec, highlight: true)
+            codecRow("Audio Codec", effectiveAudioCodec, highlight: true)
+            codecRow("Resolusi", CinemaFormat.resolutionDetail(width: effectiveWidth, height: effectiveHeight, fps: effectiveFps))
+            codecRow("Container", (engine.codecStats.fileFormat ?? item.container).uppercased())
+            if !CinemaFormat.bitrate(effectiveBitrate).isEmpty {
+                codecRow("Bitrate", CinemaFormat.bitrate(effectiveBitrate))
+            }
+            if !CinemaFormat.bytes(item.sizeBytes).isEmpty {
+                codecRow("Ukuran File", CinemaFormat.bytes(item.sizeBytes))
+            }
+            if engine.duration > 0 {
+                codecRow("Durasi", formatClock(engine.duration))
+            }
+            codecRow("Track Audio", "\(engine.audioTracks.count) track")
+            codecRow("Track Subtitle", "\(engine.subtitleTracks.count) track (Embedded/SRT)")
+            codecRow("Mode Putar", mode == .direct ? "Direct Play · HTTP 206" : "HLS Transcode")
+        }
+        .padding(14)
+        .frame(width: 330)
+        .background(Color(red: 0.05, green: 0.07, blue: 0.10).opacity(0.92), in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(CinemaColors.accentCyan.opacity(0.45), lineWidth: 1)
+        )
     }
 
     private func codecRow(_ label: String, _ value: String, highlight: Bool = false) -> some View {
@@ -291,126 +657,226 @@ struct PlayerView: View {
         }
     }
 
-    private func copyStreamURL() async {
-        guard let client = state.client,
-              let url = await client.streamURL(itemId: item.id, mode: mode) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
-        copiedBanner = true
-        try? await Task.sleep(for: .seconds(2))
-        copiedBanner = false
+    private var volumeIcon: String {
+        if engine.isMuted || engine.volume <= 0.5 { return "speaker.slash.fill" }
+        if engine.volume < 40 { return "speaker.wave.1.fill" }
+        if engine.volume < 75 { return "speaker.wave.2.fill" }
+        return "speaker.wave.3.fill"
     }
 
+    // MARK: - Actions & Helpers
+
     private func loadStream() async {
-        playbackError = nil
         guard let client = state.client,
               let url = await client.streamURL(itemId: item.id, mode: mode)
         else { return }
 
         let headers = await client.authHeaders()
-        let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        let playerItem = AVPlayerItem(asset: asset)
 
-        statusObservation?.invalidate()
-        statusObservation = playerItem.observe(\.status, options: [.new]) { pItem, _ in
-            if pItem.status == .failed {
-                let msg = pItem.error?.localizedDescription
-                    ?? "macOS AVPlayer mendukung MP4/MOV (H.264/HEVC). Untuk MKV, salin link stream dan buka di IINA atau VLC."
-                Task { @MainActor in
-                    self.playbackError = msg
+        // Fetch fresh item details so sidecar subtitles from server are always up-to-date
+        let freshItem = (try? await client.getItem(itemId: item.id)) ?? item
+        var serverSubs: [ServerSubtitleSpec] = []
+        for sub in freshItem.subtitles {
+            if let subURL = await client.subtitleURL(itemId: freshItem.id, subtitleId: sub.id) {
+                serverSubs.append(
+                    ServerSubtitleSpec(
+                        url: subURL.absoluteString,
+                        title: sub.title.isEmpty ? sub.language.uppercased() : sub.title,
+                        language: sub.language
+                    )
+                )
+            }
+        }
+
+        let startPos = (request.resume && freshItem.hasResume) ? freshItem.playbackPositionSecs : 0
+        engine.loadStream(
+            url: url,
+            headers: headers,
+            startPosition: startPos,
+            serverSubtitles: serverSubs
+        )
+    }
+
+    private func openLocalSubtitlePicker() {
+        let panel = NSOpenPanel()
+        panel.title = "Pilih File Subtitle (.srt, .vtt, .ass)"
+        panel.prompt = "Muat Subtitle"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+
+        let exts = ["srt", "vtt", "ass", "ssa", "sub"]
+        let types = exts.compactMap { UTType(filenameExtension: $0) }
+        if !types.isEmpty {
+            panel.allowedContentTypes = types
+        }
+
+        if panel.runModal() == .OK, let url = panel.url {
+            engine.addLocalSubtitle(fileURL: url)
+        }
+    }
+
+    private func handleSubtitleDrop(_ providers: [NSItemProvider]) -> Bool {
+        let supportedExts: Set<String> = ["srt", "vtt", "ass", "ssa", "sub"]
+        var handled = false
+        for provider in providers {
+            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { data, _ in
+                    var resolvedURL: URL?
+                    if let url = data as? URL {
+                        resolvedURL = url
+                    } else if let rawData = data as? Data {
+                        resolvedURL = URL(dataRepresentation: rawData, relativeTo: nil)
+                    }
+                    guard let fileURL = resolvedURL,
+                          supportedExts.contains(fileURL.pathExtension.lowercased()) else { return }
+                    Task { @MainActor in
+                        engine.addLocalSubtitle(fileURL: fileURL)
+                    }
                 }
             }
         }
+        return handled
+    }
 
-        player.replaceCurrentItem(with: playerItem)
-        if request.resume && item.hasResume {
-            let target = CMTime(seconds: item.playbackPositionSecs, preferredTimescale: 600)
-            await player.seek(to: target)
+    private func toggleFullscreen() {
+        NSApp.keyWindow?.toggleFullScreen(nil)
+    }
+
+    private func closePlayer() {
+        if let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
+            win.toggleFullScreen(nil)
         }
-        player.play()
+        Task {
+            await syncProgress(stopped: true)
+            cleanupAndShutdown()
+            onClose()
+        }
+    }
 
-        // Inspect live video & audio codec metadata from AVAsset tracks
-        Task { await inspectAssetCodecs(asset) }
-
-        if timeObserver == nil {
-            let interval = CMTime(seconds: 5, preferredTimescale: 1)
-            timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { _ in
-                Task { await syncProgress(stopped: false) }
+    private func revealControlsTemporarily() {
+        showControls = true
+        hideControlsTask?.cancel()
+        hideControlsTask = Task {
+            try? await Task.sleep(for: .seconds(3.2))
+            if !Task.isCancelled && !engine.isPaused && !isScrubbing {
+                await MainActor.run {
+                    showControls = false
+                }
             }
         }
     }
 
-    private func inspectAssetCodecs(_ asset: AVURLAsset) async {
-        var info = LiveAVCodecInfo()
-        if let vTrack = try? await asset.loadTracks(withMediaType: .video).first {
-            if let descs = try? await vTrack.load(.formatDescriptions), let first = descs.first {
-                let sub = CMFormatDescriptionGetMediaSubType(first)
-                info.videoCodec = fourCCToCodecName(sub)
+    private func installKeyboardMonitor() {
+        removeKeyboardMonitor()
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Ignore when modifiers like Cmd are pressed (let macOS handle Cmd+Q, Cmd+W, etc.)
+            if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
+                return event
             }
-            if let size = try? await vTrack.load(.naturalSize), size.width > 0, size.height > 0 {
-                info.width = Int(abs(size.width))
-                info.height = Int(abs(size.height))
+            switch event.keyCode {
+            case 49: // Space
+                engine.togglePlayPause()
+                revealControlsTemporarily()
+                return nil
+            case 123: // Left Arrow
+                engine.seekRelative(-10)
+                revealControlsTemporarily()
+                return nil
+            case 124: // Right Arrow
+                engine.seekRelative(10)
+                revealControlsTemporarily()
+                return nil
+            case 126: // Up Arrow
+                engine.setVolume(engine.volume + 5)
+                revealControlsTemporarily()
+                return nil
+            case 125: // Down Arrow
+                engine.setVolume(engine.volume - 5)
+                revealControlsTemporarily()
+                return nil
+            case 53: // Escape
+                if let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
+                    win.toggleFullScreen(nil)
+                } else {
+                    closePlayer()
+                }
+                return nil
+            default:
+                break
             }
-            if let fps = try? await vTrack.load(.nominalFrameRate), fps > 0 {
-                info.frameRate = fps
+
+            switch event.charactersIgnoringModifiers?.lowercased() {
+            case "f":
+                toggleFullscreen()
+                return nil
+            case "m":
+                engine.toggleMute()
+                revealControlsTemporarily()
+                return nil
+            case "i":
+                showCodecPanel.toggle()
+                return nil
+            case "s":
+                engine.cycleSubtitle()
+                revealControlsTemporarily()
+                return nil
+            default:
+                return event
             }
-            if let rate = try? await vTrack.load(.estimatedDataRate), rate > 0 {
-                info.bitrate = Int64(rate)
-            }
-        }
-        if let aTrack = try? await asset.loadTracks(withMediaType: .audio).first {
-            if let descs = try? await aTrack.load(.formatDescriptions), let first = descs.first {
-                let sub = CMFormatDescriptionGetMediaSubType(first)
-                info.audioCodec = fourCCToCodecName(sub)
-            }
-        }
-        await MainActor.run {
-            self.liveCodec = info
         }
     }
 
-    private func fourCCToCodecName(_ code: FourCharCode) -> String? {
-        let chars: [UInt8] = [
-            UInt8((code >> 24) & 0xFF),
-            UInt8((code >> 16) & 0xFF),
-            UInt8((code >> 8) & 0xFF),
-            UInt8(code & 0xFF),
-        ]
-        let raw = String(bytes: chars, encoding: .ascii)?.trimmingCharacters(in: .whitespaces) ?? ""
-        switch raw.lowercased() {
-        case "hvc1", "hev1": return "HEVC (H.265)"
-        case "avc1", "avc3": return "H.264 (AVC)"
-        case "av01": return "AV1"
-        case "vp09": return "VP9"
-        case "mp4a", "aac ", "aach", "aacp": return "AAC"
-        case "ec-3": return "EAC3 (DD+)"
-        case "ac-3": return "AC3 (Dolby)"
-        case "opus": return "Opus"
-        case "flac": return "FLAC"
-        case ".mp3": return "MP3"
-        default: return raw.isEmpty ? nil : raw.uppercased()
+    private func removeKeyboardMonitor() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+
+    private func startProgressSyncLoop() {
+        progressSyncTask?.cancel()
+        progressSyncTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(5))
+                if Task.isCancelled { break }
+                if engine.isLoaded && !engine.isPaused {
+                    await syncProgress(stopped: false)
+                }
+            }
         }
     }
 
     private func syncProgress(stopped: Bool) async {
         guard let client = state.client else { return }
-        let secs = player.currentTime().seconds
+        let secs = engine.position
         guard secs.isFinite && secs >= 0 else { return }
         if stopped {
             await client.reportStopped(itemId: item.id, positionSecs: secs)
         } else {
-            await client.reportProgress(itemId: item.id, positionSecs: secs, isPaused: false)
+            await client.reportProgress(itemId: item.id, positionSecs: secs, isPaused: engine.isPaused)
         }
     }
 
-    private func cleanupPlayer() {
-        statusObservation?.invalidate()
-        statusObservation = nil
-        player.pause()
-        player.replaceCurrentItem(with: nil)
-        if let obs = timeObserver {
-            player.removeTimeObserver(obs)
-            timeObserver = nil
+    private func cleanupAndShutdown() {
+        hideControlsTask?.cancel()
+        hideControlsTask = nil
+        progressSyncTask?.cancel()
+        progressSyncTask = nil
+        removeKeyboardMonitor()
+        engine.shutdown()
+    }
+
+    private func formatClock(_ secs: Double) -> String {
+        guard secs.isFinite && secs >= 0 else { return "00:00" }
+        let total = Int(secs)
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let s = total % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
         }
+        return String(format: "%02d:%02d", m, s)
     }
 }

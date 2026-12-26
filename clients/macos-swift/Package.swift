@@ -10,17 +10,27 @@ let package = Package(
         .executable(name: "JellyRustMac", targets: ["JellyRustMac"]),
     ],
     targets: [
+        .systemLibrary(
+            name: "CLibMPV",
+            path: "Sources/CLibMPV",
+            pkgConfig: "mpv",
+            providers: [
+                .brew(["mpv"]),
+            ]
+        ),
         .executableTarget(
             name: "JellyRustMac",
+            dependencies: ["CLibMPV"],
             path: "Sources/JellyRustMac",
             resources: [
                 .process("Resources"),
             ],
             linkerSettings: [
-                .linkedFramework("AVKit"),
-                .linkedFramework("AVFoundation"),
                 .linkedFramework("AppKit"),
-                .linkedFramework("CoreMedia"),
+                .linkedFramework("OpenGL"),
+                .linkedFramework("QuartzCore"),
+                .linkedFramework("CoreVideo"),
+                .linkedFramework("CoreFoundation"),
             ]
         ),
     ]

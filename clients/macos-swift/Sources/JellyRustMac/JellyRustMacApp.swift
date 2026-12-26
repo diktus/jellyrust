@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import SwiftUI
 
 @main
@@ -6,6 +7,9 @@ struct JellyRustMacApp: App {
     @State private var appState = AppState()
 
     init() {
+        // Required by libmpv on non-English locales (e.g. id_ID)
+        setlocale(LC_NUMERIC, "C")
+
         if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png")
             ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
            let icon = NSImage(contentsOf: url) {
@@ -19,8 +23,12 @@ struct JellyRustMacApp: App {
                 if appState.user == nil {
                     LoginView()
                 } else {
-                    LibraryView()
-                        .sheet(item: $appState.activePlayback) { req in
+                    ZStack {
+                        LibraryView()
+                            .opacity(appState.activePlayback == nil ? 1 : 0)
+                            .allowsHitTesting(appState.activePlayback == nil)
+
+                        if let req = appState.activePlayback {
                             PlayerView(
                                 request: req,
                                 onPlayNext: { nextItem, remaining in
@@ -31,7 +39,9 @@ struct JellyRustMacApp: App {
                                     Task { await appState.refreshAll() }
                                 }
                             )
+                            .transition(.opacity)
                         }
+                    }
                 }
             }
             .environment(appState)
