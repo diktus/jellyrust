@@ -2,13 +2,57 @@ import AppKit
 import Darwin
 import SwiftUI
 
+private func resolveJellyRustAppIcon() -> NSImage? {
+    var candidateURLs: [URL] = []
+
+    if let mainPng = Bundle.main.url(forResource: "AppIcon", withExtension: "png") {
+        candidateURLs.append(mainPng)
+    }
+    if let mainIcns = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") {
+        candidateURLs.append(mainIcns)
+    }
+
+    // SwiftPM resource bundle inside Contents/Resources (packaged .app) or next to executable (Xcode Run / swift run)
+    let bundleSearchRoots: [URL] = [
+        Bundle.main.resourceURL,
+        Bundle.main.bundleURL,
+        Bundle.main.executableURL?.deletingLastPathComponent(),
+    ].compactMap { $0 }
+
+    for root in bundleSearchRoots {
+        let spmBundleURL = root.appendingPathComponent("JellyRustMac_JellyRustMac.bundle")
+        if let spmBundle = Bundle(url: spmBundleURL) {
+            if let png = spmBundle.url(forResource: "AppIcon", withExtension: "png") {
+                candidateURLs.append(png)
+            }
+            if let icns = spmBundle.url(forResource: "AppIcon", withExtension: "icns") {
+                candidateURLs.append(icns)
+            }
+        }
+    }
+
+    for url in candidateURLs {
+        if let img = NSImage(contentsOf: url) {
+            return img
+        }
+    }
+    return nil
+}
+
 final class JellyRustAppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        if let icon = resolveJellyRustAppIcon() {
+            NSApp.applicationIconImage = icon
+        }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        if let icon = resolveJellyRustAppIcon() {
+            NSApp.applicationIconImage = icon
+            NSApp.dockTile.display()
+        }
         NSApp.activate(ignoringOtherApps: true)
         DispatchQueue.main.async {
             for window in NSApp.windows {
@@ -32,10 +76,7 @@ struct JellyRustMacApp: App {
         setlocale(LC_NUMERIC, "C")
 
         NSApplication.shared.setActivationPolicy(.regular)
-
-        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png")
-            ?? Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let icon = NSImage(contentsOf: url) {
+        if let icon = resolveJellyRustAppIcon() {
             NSApplication.shared.applicationIconImage = icon
         }
     }

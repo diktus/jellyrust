@@ -6,9 +6,8 @@ struct ItemDetailView: View {
     let onBack: () -> Void
     let onPlay: (Bool) -> Void
 
-    @State private var posterURL: URL? = nil
-
     var body: some View {
+        let resolvedPosterURL = state.posterURL(for: item.posterUrl)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 // Full-bleed Netflix/Emby Backdrop Header
@@ -19,12 +18,8 @@ struct ItemDetailView: View {
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
-                        if let url = posterURL {
-                            AsyncImage(url: url) { phase in
-                                if let img = phase.image {
-                                    img.resizable().scaledToFill()
-                                }
-                            }
+                        CachedPosterView(url: resolvedPosterURL, maxPixelSize: 1400) {
+                            Color.clear
                         }
                     }
                     .frame(height: 330)
@@ -78,14 +73,10 @@ struct ItemDetailView: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 12)
                                 .fill(LinearGradient(colors: CinemaFormat.fallbackGradient(for: item.title), startPoint: .top, endPoint: .bottom))
-                            if let url = posterURL {
-                                AsyncImage(url: url) { phase in
-                                    if let img = phase.image {
-                                        img.resizable().scaledToFill()
-                                    }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                            CachedPosterView(url: resolvedPosterURL, maxPixelSize: 480) {
+                                Color.clear
                             }
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
                         .frame(width: 136, height: 200)
                         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(CinemaColors.border, lineWidth: 1))
@@ -232,10 +223,6 @@ struct ItemDetailView: View {
             }
         }
         .background(CinemaColors.canvas)
-        .task(id: item.posterUrl) {
-            guard let client = state.client else { return }
-            posterURL = await client.posterURL(relativePath: item.posterUrl)
-        }
     }
 
     private func codecTile(_ label: String, _ value: String, accent: Bool = false) -> some View {

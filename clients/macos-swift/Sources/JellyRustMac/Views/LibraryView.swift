@@ -118,7 +118,7 @@ struct LibraryView: View {
     // MARK: - Beranda (Netflix Hero + Continue Watching + 2:3 Shelves)
     @ViewBuilder
     private var homeCinemaSection: some View {
-        if let hero = state.resumeItems.first ?? state.items.first {
+        if let hero = state.resumeItems.first ?? state.movieItems.first ?? state.items.first {
             HeroSpotlightView(
                 item: hero,
                 onPlay: { state.startPlayback(hero, resume: hero.hasResume) },
@@ -170,7 +170,7 @@ struct LibraryView: View {
 
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Film & Media Terbaru")
+                Text("Film Terbaru")
                     .font(.title3.bold())
                     .foregroundStyle(CinemaColors.textPrimary)
                 Spacer()
@@ -179,16 +179,16 @@ struct LibraryView: View {
                     .foregroundStyle(CinemaColors.accentCyanBright)
                     .font(.caption.bold())
             }
-            if state.items.isEmpty {
+            if state.movieItems.isEmpty {
                 ContentUnavailableView(
-                    "Belum ada media",
+                    "Belum ada film",
                     systemImage: "film.stack",
-                    description: Text("Tambahkan library di server dan klik Scan Folder.")
+                    description: Text("Tambahkan library film di server dan klik Scan Folder.")
                 )
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
-                        ForEach(state.items.prefix(20)) { item in
+                        ForEach(state.movieItems.prefix(20)) { item in
                             PosterCardView(item: item) {
                                 Task { await state.openItemDetail(item) }
                             }
@@ -200,33 +200,95 @@ struct LibraryView: View {
         }
     }
 
-    // MARK: - Pustaka Grid
+    // MARK: - Pustaka Grid (Consistent Serial TV vs Movie Grouping)
     @ViewBuilder
     private var libraryGridSection: some View {
         @Bindable var bindableState = state
+        let currentLib = state.selectedLibrary
+        let isShowsLibrary = currentLib?.kind == "shows"
+        let isMoviesLibrary = currentLib?.kind == "movies"
+
         HStack {
-            Text(state.libraries.first(where: { $0.id == state.selectedLibraryId })?.name ?? "Semua Pustaka")
+            Text(currentLib?.name ?? "Semua Pustaka")
                 .font(.title.bold())
                 .foregroundStyle(CinemaColors.textPrimary)
             Spacer()
-            Toggle("Belum Ditonton", isOn: $bindableState.filterUnwatched)
-                .toggleStyle(.button)
-                .tint(CinemaColors.accentCyan)
+            if !isShowsLibrary {
+                Toggle("Belum Ditonton", isOn: $bindableState.filterUnwatched)
+                    .toggleStyle(.button)
+                    .tint(CinemaColors.accentCyan)
+            }
         }
 
-        if state.filteredItems.isEmpty {
-            ContentUnavailableView(
-                "Tidak ada media",
-                systemImage: "film.stack",
-                description: Text("Belum ada media yang sesuai filter ini.")
-            )
-        } else {
-            LazyVGrid(columns: posterGridColumns, spacing: 18) {
-                ForEach(state.filteredItems) { item in
-                    PosterCardView(item: item) {
-                        Task { await state.openItemDetail(item) }
+        if isShowsLibrary {
+            // Library Serial TV: selalu tampilkan per serial (bukan episode acak!)
+            if state.shows.isEmpty {
+                ContentUnavailableView(
+                    "Belum ada Serial TV",
+                    systemImage: "tv",
+                    description: Text("Tambahkan folder serial (format S01E01 atau Season 01) lalu Scan Folder.")
+                )
+            } else {
+                LazyVGrid(columns: posterGridColumns, spacing: 18) {
+                    ForEach(state.shows) { show in
+                        SeriesPosterCardView(show: show) {
+                            Task { await state.openSeries(show.id) }
+                        }
                     }
                 }
+            }
+        } else if isMoviesLibrary {
+            // Library Movie: hanya tampilkan film (tanpa episode serial)
+            if state.movieItems.isEmpty {
+                ContentUnavailableView(
+                    "Tidak ada film",
+                    systemImage: "film.stack",
+                    description: Text("Belum ada film yang sesuai filter ini.")
+                )
+            } else {
+                LazyVGrid(columns: posterGridColumns, spacing: 18) {
+                    ForEach(state.movieItems) { item in
+                        PosterCardView(item: item) {
+                            Task { await state.openItemDetail(item) }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Semua Pustaka / Mixed: pisahkan secara konsisten Serial TV (per serial) & Film
+            if !state.shows.isEmpty {
+                Text("Serial TV (\(state.shows.count))")
+                    .font(.title3.bold())
+                    .foregroundStyle(CinemaColors.textPrimary)
+                LazyVGrid(columns: posterGridColumns, spacing: 18) {
+                    ForEach(state.shows) { show in
+                        SeriesPosterCardView(show: show) {
+                            Task { await state.openSeries(show.id) }
+                        }
+                    }
+                }
+            }
+
+            if !state.movieItems.isEmpty {
+                Text("Film (\(state.movieItems.count))")
+                    .font(.title3.bold())
+                    .foregroundStyle(CinemaColors.textPrimary)
+                    .padding(.top, state.shows.isEmpty ? 0 : 8)
+                LazyVGrid(columns: posterGridColumns, spacing: 18) {
+                    ForEach(state.movieItems) { item in
+                        PosterCardView(item: item) {
+                            Task { await state.openItemDetail(item) }
+                        }
+                    }
+                }
+            }
+
+            if state.shows.isEmpty && state.movieItems.isEmpty {
+                ContentUnavailableView(
+                    "Tidak ada media",
+                    systemImage: "film.stack",
+                    description: Text("Belum ada media yang sesuai filter ini.")
+                )
             }
         }
     }
@@ -267,7 +329,7 @@ struct LibraryView: View {
                     Button {
                         state.activeSeriesDetail = nil
                     } label: {
-                        Label("Semua Serial TV", systemImage: "chevron.left")
+                        Label("Kembali", systemImage: "chevron.left")
                             .font(.subheadline.bold())
                     }
                     .buttonStyle(.bordered)
@@ -397,34 +459,22 @@ private struct PosterImageView: View {
     let title: String
     let badgeLabel: String
     let aspectRatio: CGFloat
-    @State private var resolvedURL: URL? = nil
 
     var body: some View {
+        let resolvedURL = state.posterURL(for: relativePath)
         ZStack {
             LinearGradient(
                 colors: CinemaFormat.fallbackGradient(for: title),
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
-            if let url = resolvedURL {
-                AsyncImage(url: url) { phase in
-                    if let img = phase.image {
-                        img.resizable().scaledToFill()
-                    } else {
-                        fallbackContent
-                    }
-                }
-            } else {
+            CachedPosterView(url: resolvedURL, maxPixelSize: 480) {
                 fallbackContent
             }
         }
         .aspectRatio(aspectRatio, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: 12))
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(CinemaColors.border, lineWidth: 1))
-        .task(id: relativePath) {
-            guard let client = state.client else { return }
-            resolvedURL = await client.posterURL(relativePath: relativePath)
-        }
     }
 
     private var fallbackContent: some View {
@@ -447,18 +497,14 @@ private struct HeroSpotlightView: View {
     let item: MediaItemDto
     let onPlay: () -> Void
     let onDetail: () -> Void
-    @State private var backdropURL: URL? = nil
 
     var body: some View {
+        let backdropURL = state.posterURL(for: item.posterUrl)
         ZStack(alignment: .bottomLeading) {
             ZStack {
                 LinearGradient(colors: CinemaFormat.fallbackGradient(for: item.displayTitle), startPoint: .topLeading, endPoint: .bottomTrailing)
-                if let url = backdropURL {
-                    AsyncImage(url: url) { phase in
-                        if let img = phase.image {
-                            img.resizable().scaledToFill()
-                        }
-                    }
+                CachedPosterView(url: backdropURL, maxPixelSize: 1400) {
+                    Color.clear
                 }
             }
             .frame(height: 310)
@@ -528,10 +574,6 @@ private struct HeroSpotlightView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(CinemaColors.border, lineWidth: 1))
-        .task(id: item.posterUrl) {
-            guard let client = state.client else { return }
-            backdropURL = await client.posterURL(relativePath: item.posterUrl)
-        }
     }
 }
 

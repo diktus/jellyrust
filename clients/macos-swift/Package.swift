@@ -1,10 +1,31 @@
 // swift-tools-version: 5.10
+import Foundation
 import PackageDescription
+
+let fm = FileManager.default
+
+let candidateIncludeDirs = [
+    "/opt/homebrew/include",
+    "/opt/homebrew/opt/mpv/include",
+    "/usr/local/include",
+    "/usr/local/opt/mpv/include",
+].filter { fm.fileExists(atPath: $0) }
+
+let candidateLibDirs = [
+    "/opt/homebrew/lib",
+    "/opt/homebrew/opt/mpv/lib",
+    "/usr/local/lib",
+    "/usr/local/opt/mpv/lib",
+].filter { fm.fileExists(atPath: $0) }
+
+let cFlags = candidateIncludeDirs.map { "-I\($0)" } + ["-DGL_SILENCE_DEPRECATION"]
+let swiftFlags = candidateIncludeDirs.flatMap { ["-Xcc", "-I\($0)"] } + ["-Xcc", "-DGL_SILENCE_DEPRECATION"]
+let ldFlags = candidateLibDirs.map { "-L\($0)" } + ["-lmpv"]
 
 let package = Package(
     name: "JellyRustMac",
     platforms: [
-        .macOS(.v14),
+        .macOS(.v15),
     ],
     products: [
         .executable(name: "JellyRustMac", targets: ["JellyRustMac"]),
@@ -25,20 +46,10 @@ let package = Package(
                 .process("Resources"),
             ],
             cSettings: [
-                .unsafeFlags([
-                    "-I/opt/homebrew/include",
-                    "-I/opt/homebrew/opt/mpv/include",
-                    "-I/usr/local/include",
-                    "-I/usr/local/opt/mpv/include",
-                ]),
+                .unsafeFlags(cFlags),
             ],
             swiftSettings: [
-                .unsafeFlags([
-                    "-Xcc", "-I/opt/homebrew/include",
-                    "-Xcc", "-I/opt/homebrew/opt/mpv/include",
-                    "-Xcc", "-I/usr/local/include",
-                    "-Xcc", "-I/usr/local/opt/mpv/include",
-                ]),
+                .unsafeFlags(swiftFlags),
             ],
             linkerSettings: [
                 .linkedFramework("AppKit"),
@@ -46,13 +57,7 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("CoreFoundation"),
-                .unsafeFlags([
-                    "-L/opt/homebrew/lib",
-                    "-L/opt/homebrew/opt/mpv/lib",
-                    "-L/usr/local/lib",
-                    "-L/usr/local/opt/mpv/lib",
-                    "-lmpv",
-                ]),
+                .unsafeFlags(ldFlags),
             ]
         ),
     ]

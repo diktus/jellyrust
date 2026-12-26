@@ -16,6 +16,7 @@ final class AppState {
     private static let tokenKey = "jellyrust_access_token"
 
     var serverURL: String = UserDefaults.standard.string(forKey: AppState.urlKey) ?? "http://192.168.101.21:8096"
+    var accessToken: String = UserDefaults.standard.string(forKey: AppState.tokenKey) ?? ""
     var serverName: String = "JellyRust STB"
     var transcodingEnabled: Bool = false
     var user: UserDto?
@@ -41,8 +42,26 @@ final class AppState {
         return nil
     }
 
+    var selectedLibrary: LibraryDto? {
+        guard let id = selectedLibraryId else { return nil }
+        return libraries.first(where: { $0.id == id })
+    }
+
     var filteredItems: [MediaItemDto] {
         filterUnwatched ? items.filter { !$0.played } : items
+    }
+
+    /// Movies / standalone videos only (excludes loose TV episodes so Serial & Movie shelves stay consistent).
+    var movieItems: [MediaItemDto] {
+        filteredItems.filter { $0.kind != "episode" }
+    }
+
+    /// Synchronous URL builder for 0ms PosterCache memory lookups without actor hops.
+    func posterURL(for relativePath: String?) -> URL? {
+        guard let relativePath, !relativePath.isEmpty else { return nil }
+        let base = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let sep = relativePath.contains("?") ? "&" : "?"
+        return URL(string: "\(base)\(relativePath)\(sep)api_key=\(accessToken)")
     }
 
     func restoreSessionIfAvailable() async {
@@ -58,6 +77,7 @@ final class AppState {
         }
         if let me = try? await api.me() {
             serverURL = savedURL
+            accessToken = savedToken
             client = api
             user = me
             await refreshAll()
@@ -79,6 +99,7 @@ final class AppState {
             UserDefaults.standard.set(cleanURL, forKey: Self.urlKey)
             UserDefaults.standard.set(auth.accessToken, forKey: Self.tokenKey)
             self.serverURL = cleanURL
+            self.accessToken = auth.accessToken
             self.client = api
             self.user = auth.user
             await refreshAll()
@@ -92,6 +113,7 @@ final class AppState {
         UserDefaults.standard.removeObject(forKey: Self.tokenKey)
         client = nil
         user = nil
+        accessToken = ""
         activePlayback = nil
         selectedItem = nil
         activeSeriesDetail = nil
@@ -106,9 +128,15 @@ final class AppState {
         do {
             libraries = try await client.listLibraries()
             let query = selectedSection == .search ? searchQuery : nil
-            shows = try await client.listShows(libraryId: selectedLibraryId, search: query)
-            resumeItems = try await client.getResumeItems()
-            items = try await client.listItems(libraryId: selectedLibraryId, search: query)
+            let libId = selectedLibraryId
+
+            async let showsTask = client.listShows(libraryId: libId, search: query)
+            async let resumeTask = client.getResumeItems()
+            async let itemsTask = client.listItems(libraryId: libId, search: query)
+
+            shows = try await showsTask
+            resumeItems = try await resumeTask
+            items = try await itemsTask
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -147,7 +175,6 @@ final class AppState {
         do {
             let detail = try await client.getShowDetail(seriesId: seriesId)
             selectedItem = nil
-            selectedSection = .shows
             activeSeriesDetail = detail
             selectedSeasonNumber = detail.seasons.first?.seasonNumber ?? 1
         } catch {
@@ -158,6 +185,10 @@ final class AppState {
     func refreshItemArtwork(_ itemId: String) async {
         guard let client else { return }
         if let res = try? await client.refreshItemArtwork(itemId: itemId) {
+            if let existing = items.first(where: { $0.id == itemId })?.posterUrl,
+               let url = posterURL(for: existing) {
+                PosterCache.shared.invalidate(url: url)
+            }
             statusMessage = "Poster diperbarui (\(res.source))."
             await refreshAll()
             if selectedItem?.id == itemId {
@@ -169,6 +200,10 @@ final class AppState {
     func refreshShowArtwork(_ seriesId: String) async {
         guard let client else { return }
         if let res = try? await client.refreshShowArtwork(seriesId: seriesId) {
+            if let existing = shows.first(where: { $0.id == seriesId })?.posterUrl,
+               let url = posterURL(for: existing) {
+                PosterCache.shared.invalidate(url: url)
+            }
             statusMessage = "Poster serial diperbarui (\(res.source))."
             await refreshAll()
             if activeSeriesDetail?.series.id == seriesId {

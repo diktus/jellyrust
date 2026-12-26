@@ -37,11 +37,7 @@ struct MPVTrack: Identifiable, Hashable, Sendable {
         if let codec, !codec.isEmpty {
             parts.append(codec.uppercased())
         }
-        if isExternal {
-            parts.append("Eksternal")
-        } else {
-            parts.append("Embedded")
-        }
+        parts.append(isExternal ? "Eksternal" : "Embedded")
         return parts.joined(separator: " · ")
     }
 }
@@ -82,6 +78,13 @@ struct ServerSubtitleSpec: Sendable {
     let language: String
 }
 
+private struct PendingLoadRequest {
+    let url: URL
+    let headers: [String: String]
+    let startPosition: Double
+    let serverSubtitles: [ServerSubtitleSpec]
+}
+
 private func mpvGetProcAddress(
     _ ctx: UnsafeMutableRawPointer?,
     _ name: UnsafePointer<CChar>?
@@ -119,6 +122,7 @@ final class MPVOpenGLLayer: CAOpenGLLayer {
         super.init()
         isAsynchronous = false
         needsDisplayOnBoundsChange = true
+        isOpaque = true
         backgroundColor = NSColor.black.cgColor
     }
 
@@ -176,7 +180,9 @@ final class MPVOpenGLLayer: CAOpenGLLayer {
         forLayerTime t: CFTimeInterval,
         displayTime ts: UnsafePointer<CVTimeStamp>?
     ) -> Bool {
-        engine?.canRenderFrame() ?? false
+        // Always allow Core Animation to invoke draw() while active so renderCtx can initialize cleanly.
+        guard let engine else { return false }
+        return !engine.isShuttingDownFlag
     }
 
     override func draw(
@@ -185,8 +191,14 @@ final class MPVOpenGLLayer: CAOpenGLLayer {
         forLayerTime t: CFTimeInterval,
         displayTime ts: UnsafePointer<CVTimeStamp>?
     ) {
-        engine?.renderFrame(cglContext: ctx, bounds: bounds, scale: contentsScale)
+        engine?.ensureRenderContextAndRender(
+            cglContext: ctx,
+            layer: self,
+            bounds: bounds,
+            scale: contentsScale
+        )
         super.draw(inCGLContext: ctx, pixelFormat: pf, forLayerTime: t, displayTime: ts)
+        engine?.reportSwap()
     }
 }
 
@@ -197,8 +209,10 @@ final class MPVVideoNSView: NSView {
     var onMouseMoved: (() -> Void)?
     private var trackingAreaRef: NSTrackingArea?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
+    /// Pass `engine` BEFORE enabling `wantsLayer` so `makeBackingLayer()` immediately binds the engine.
+    init(engine: MPVEngine) {
+        self.engine = engine
+        super.init(frame: .zero)
         wantsLayer = true
         autoresizingMask = [.width, .height]
     }
@@ -217,12 +231,12 @@ final class MPVVideoNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let glLayer = layer as? MPVOpenGLLayer {
-            glLayer.engine = engine
-            glLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-            engine?.bindLayer(glLayer)
-            glLayer.setNeedsDisplay()
-        }
+        guard let glLayer = layer as? MPVOpenGLLayer else { return }
+        glLayer.engine = engine
+        glLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        engine?.bindLayer(glLayer)
+        // Kick initial Core Animation display pass so copyCGLContext + mpv_render_context_create run immediately
+        glLayer.setNeedsDisplay()
     }
 
     override func viewDidChangeBackingProperties() {
@@ -275,8 +289,7 @@ struct MPVVideoView: NSViewRepresentable {
     var onMouseMoved: () -> Void
 
     func makeNSView(context: Context) -> MPVVideoNSView {
-        let view = MPVVideoNSView(frame: .zero)
-        view.engine = engine
+        let view = MPVVideoNSView(engine: engine)
         view.onSingleClick = onSingleClick
         view.onDoubleClick = onDoubleClick
         view.onMouseMoved = onMouseMoved
@@ -288,9 +301,14 @@ struct MPVVideoView: NSViewRepresentable {
         nsView.onSingleClick = onSingleClick
         nsView.onDoubleClick = onDoubleClick
         nsView.onMouseMoved = onMouseMoved
-        if let glLayer = nsView.layer as? MPVOpenGLLayer, glLayer.engine !== engine {
-            glLayer.engine = engine
-            engine.bindLayer(glLayer)
+        if let glLayer = nsView.layer as? MPVOpenGLLayer {
+            if glLayer.engine !== engine {
+                glLayer.engine = engine
+                engine.bindLayer(glLayer)
+            }
+            if !engine.hasRenderContext {
+                glLayer.setNeedsDisplay()
+            }
         }
     }
 
@@ -335,9 +353,21 @@ final class MPVEngine {
     private let mpvQueue = DispatchQueue(label: "dev.jellyrust.mpv.events", qos: .userInitiated)
     private var isShuttingDown = false
     private var redrawScheduled = false
-    private var pendingStartPosition: Double = 0
+    private var pendingLoad: PendingLoadRequest? = nil
     private var pendingServerSubtitles: [ServerSubtitleSpec] = []
     private var serverSubtitlesAttached = false
+
+    var isShuttingDownFlag: Bool {
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        return isShuttingDown
+    }
+
+    var hasRenderContext: Bool {
+        renderLock.lock()
+        defer { renderLock.unlock() }
+        return renderCtx != nil
+    }
 
     init() {
         // libmpv requires LC_NUMERIC="C" (otherwise mpv_create fails on locales like id_ID)
@@ -359,6 +389,9 @@ final class MPVEngine {
         setOption("demuxer-max-bytes", "150MiB")
         setOption("demuxer-max-back-bytes", "50MiB")
         setOption("demuxer-readahead-secs", "20")
+        setOption("network-timeout", "30")
+        setOption("force-seekable", "yes")
+        setOption("demuxer-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5")
         setOption("sub-auto", "no")
         setOption("sub-font-size", "44")
         setOption("sub-border-size", "2.5")
@@ -368,6 +401,8 @@ final class MPVEngine {
         setOption("sub-margin-y", "36")
         setOption("audio-client-name", "JellyRust")
         setOption("terminal", "no")
+
+        mpv_request_log_messages(handle, "warn")
 
         let initErr = mpv_initialize(handle)
         if initErr < 0 {
@@ -390,6 +425,7 @@ final class MPVEngine {
         mpv_observe_property(handle, 9, "sid", MPV_FORMAT_STRING)
         mpv_observe_property(handle, 10, "track-list/count", MPV_FORMAT_INT64)
         mpv_observe_property(handle, 11, "eof-reached", MPV_FORMAT_FLAG)
+        mpv_observe_property(handle, 12, "core-idle", MPV_FORMAT_FLAG)
 
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         mpv_set_wakeup_callback(handle, mpvWakeupCallback, selfPtr)
@@ -409,12 +445,30 @@ final class MPVEngine {
 
     func attachRenderContext(cglContext ctx: CGLContextObj, layer: MPVOpenGLLayer) {
         renderLock.lock()
-        defer { renderLock.unlock() }
+        let deferred = attachRenderContextLocked(cglContext: ctx, layer: layer)
+        renderLock.unlock()
 
-        guard !isShuttingDown, let mpvHandle = mpv else { return }
+        if let deferred {
+            executeLoad(deferred)
+        }
+    }
+
+    /// Must be called while holding `renderLock`. Returns any deferred load request once context is ready.
+    private func attachRenderContextLocked(
+        cglContext ctx: CGLContextObj,
+        layer: MPVOpenGLLayer
+    ) -> PendingLoadRequest? {
+        guard !isShuttingDown, let mpvHandle = mpv else { return nil }
         glLayer = layer
 
-        // If a previous context existed, free it cleanly before attaching a new one
+        // Reuse if already attached to the exact same CGLContext
+        if renderCtx != nil && cglContext == ctx {
+            let deferred = pendingLoad
+            pendingLoad = nil
+            return deferred
+        }
+
+        // If a previous context existed, free it cleanly before creating a new one
         if let existingRC = renderCtx {
             mpv_render_context_set_update_callback(existingRC, nil, nil)
             if let oldCtx = cglContext {
@@ -453,34 +507,39 @@ final class MPVEngine {
             Task { @MainActor [weak self] in
                 self?.errorMessage = "Gagal membuat OpenGL render context libmpv: \(msg)"
             }
-            return
+            return nil
         }
 
         renderCtx = rc
         let selfPtr = Unmanaged.passUnretained(self).toOpaque()
         mpv_render_context_set_update_callback(rc, mpvRenderUpdateCallback, selfPtr)
-        DispatchQueue.main.async { [weak self] in
-            self?.scheduleFrameRedraw()
+
+        let deferred = pendingLoad
+        pendingLoad = nil
+        return deferred
+    }
+
+    func ensureRenderContextAndRender(
+        cglContext ctx: CGLContextObj,
+        layer: MPVOpenGLLayer,
+        bounds: CGRect,
+        scale: CGFloat
+    ) {
+        renderLock.lock()
+        var deferred: PendingLoadRequest? = nil
+        if !isShuttingDown && (renderCtx == nil || cglContext != ctx) {
+            deferred = attachRenderContextLocked(cglContext: ctx, layer: layer)
         }
-    }
-
-    func canRenderFrame() -> Bool {
-        renderLock.lock()
-        defer { renderLock.unlock() }
-        return !isShuttingDown && renderCtx != nil
-    }
-
-    func renderFrame(cglContext ctx: CGLContextObj, bounds: CGRect, scale: CGFloat) {
-        renderLock.lock()
-        defer { renderLock.unlock() }
 
         guard !isShuttingDown, let rc = renderCtx else {
+            renderLock.unlock()
             glClearColor(0, 0, 0, 1)
             glClear(GLbitfield(GL_COLOR_BUFFER_BIT))
             return
         }
 
         CGLSetCurrentContext(ctx)
+        _ = mpv_render_context_update(rc)
 
         var drawFbo: GLint = 0
         glGetIntegerv(GLenum(GL_DRAW_FRAMEBUFFER_BINDING), &drawFbo)
@@ -507,6 +566,20 @@ final class MPVEngine {
                 ]
                 mpv_render_context_render(rc, &params)
             }
+        }
+        renderLock.unlock()
+
+        if let deferred {
+            executeLoad(deferred)
+        }
+    }
+
+    func reportSwap() {
+        renderLock.lock()
+        let rc = isShuttingDown ? nil : renderCtx
+        renderLock.unlock()
+        if let rc {
+            mpv_render_context_report_swap(rc)
         }
     }
 
@@ -541,7 +614,12 @@ final class MPVEngine {
         startPosition: Double,
         serverSubtitles: [ServerSubtitleSpec]
     ) {
-        guard let mpv else { return }
+        let req = PendingLoadRequest(
+            url: url,
+            headers: headers,
+            startPosition: startPosition,
+            serverSubtitles: serverSubtitles
+        )
 
         Task { @MainActor in
             self.errorMessage = nil
@@ -555,24 +633,51 @@ final class MPVEngine {
             self.codecStats = MPVCodecStats()
         }
 
-        pendingStartPosition = startPosition
-        pendingServerSubtitles = serverSubtitles
+        renderLock.lock()
+        let contextReady = renderCtx != nil
+        if !contextReady {
+            pendingLoad = req
+            let layer = glLayer
+            renderLock.unlock()
+            DispatchQueue.main.async {
+                layer?.setNeedsDisplay()
+            }
+            // Safety fallback: even if CAOpenGLLayer delays draw, kick off loading after 250ms
+            mpvQueue.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self else { return }
+                self.renderLock.lock()
+                let stillPending = self.pendingLoad
+                self.pendingLoad = nil
+                self.renderLock.unlock()
+                if let stillPending {
+                    self.executeLoad(stillPending)
+                }
+            }
+            return
+        }
+        renderLock.unlock()
+
+        executeLoad(req)
+    }
+
+    private func executeLoad(_ req: PendingLoadRequest) {
+        guard let mpv else { return }
+
+        pendingServerSubtitles = req.serverSubtitles
         serverSubtitlesAttached = false
 
-        if !headers.isEmpty {
-            let headerList = headers
-                .map { "\($0.key): \($0.value)" }
-                .joined(separator: ",")
-            mpv_set_property_string(mpv, "http-header-fields", headerList)
+        // URL already carries ?api_key=<token>; attach single clean X-Emby-Token header as well
+        if let token = req.headers["X-Emby-Token"], !token.isEmpty {
+            mpv_set_property_string(mpv, "http-header-fields", "X-Emby-Token: \(token)")
         }
 
-        if startPosition > 1.0 {
-            mpv_set_property_string(mpv, "start", String(format: "%.2f", startPosition))
+        if req.startPosition > 1.0 {
+            mpv_set_property_string(mpv, "start", String(format: "%.2f", req.startPosition))
         } else {
             mpv_set_property_string(mpv, "start", "none")
         }
 
-        command(["loadfile", url.absoluteString, "replace"])
+        command(["loadfile", req.url.absoluteString, "replace"])
         setFlagProperty("pause", false)
     }
 
@@ -691,6 +796,7 @@ final class MPVEngine {
             return
         }
         isShuttingDown = true
+        pendingLoad = nil
 
         let rc = renderCtx
         renderCtx = nil
@@ -747,12 +853,21 @@ final class MPVEngine {
                 return
             case MPV_EVENT_SHUTDOWN:
                 return
+            case MPV_EVENT_LOG_MESSAGE:
+                if let logPtr = event.data?.assumingMemoryBound(to: mpv_event_log_message.self) {
+                    let log = logPtr.pointee
+                    if let prefix = log.prefix, let text = log.text {
+                        let line = "[\(String(cString: prefix))] \(String(cString: text))".trimmingCharacters(in: .whitespacesAndNewlines)
+                        print("[libmpv] \(line)")
+                    }
+                }
             case MPV_EVENT_FILE_LOADED:
                 handleFileLoaded()
             case MPV_EVENT_PLAYBACK_RESTART:
                 Task { @MainActor [weak self] in
                     self?.isBuffering = false
                 }
+                scheduleFrameRedraw()
                 refreshTracksAndCodecs()
             case MPV_EVENT_END_FILE:
                 if let endPtr = event.data?.assumingMemoryBound(to: mpv_event_end_file.self) {
@@ -800,6 +915,7 @@ final class MPVEngine {
             }
         }
 
+        scheduleFrameRedraw()
         refreshTracksAndCodecs()
         mpvQueue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
             self?.refreshTracksAndCodecs()
@@ -822,11 +938,23 @@ final class MPVEngine {
                 let buffering = val != 0
                 Task { @MainActor [weak self] in self?.isBuffering = buffering }
             }
+        case "core-idle":
+            if prop.format == MPV_FORMAT_FLAG,
+               let val = prop.data?.assumingMemoryBound(to: CInt.self).pointee,
+               val == 0 {
+                Task { @MainActor [weak self] in self?.isBuffering = false }
+            }
         case "time-pos":
             if prop.format == MPV_FORMAT_DOUBLE,
                let val = prop.data?.assumingMemoryBound(to: Double.self).pointee,
                val.isFinite {
-                Task { @MainActor [weak self] in self?.position = val }
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.position = val
+                    if val > 0 && self.isBuffering {
+                        self.isBuffering = false
+                    }
+                }
             }
         case "duration":
             if prop.format == MPV_FORMAT_DOUBLE,
