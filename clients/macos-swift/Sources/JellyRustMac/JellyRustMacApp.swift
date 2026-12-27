@@ -86,32 +86,27 @@ struct JellyRustMacApp: App {
             Group {
                 if appState.user == nil {
                     LoginView()
-                } else {
-                    ZStack {
-                        LibraryView()
-                            .opacity(appState.activePlayback == nil ? 1 : 0)
-                            .allowsHitTesting(appState.activePlayback == nil)
-
-                        if let req = appState.activePlayback {
-                            PlayerView(
-                                request: req,
-                                onPlayNext: { nextItem, remaining in
-                                    appState.startPlayback(nextItem, resume: false, queue: remaining)
-                                },
-                                onClose: {
-                                    appState.activePlayback = nil
-                                    Task {
-                                        await appState.refreshAll()
-                                        if let current = appState.selectedItem {
-                                            await appState.openItemDetail(current)
-                                        }
-                                    }
+                } else if let req = appState.activePlayback {
+                    PlayerView(
+                        request: req,
+                        onPlayNext: { nextItem, remaining in
+                            appState.startPlayback(nextItem, resume: false, queue: remaining)
+                        },
+                        onClose: {
+                            appState.activePlayback = nil
+                            Task {
+                                await appState.refreshAll()
+                                if let current = appState.selectedItem {
+                                    await appState.openItemDetail(current)
                                 }
-                            )
-                            .id(req.id)
-                            .transition(.opacity)
+                            }
                         }
-                    }
+                    )
+                    .id(req.id)
+                    .toolbar(.hidden, for: .windowToolbar)
+                    .transition(.opacity)
+                } else {
+                    LibraryView()
                 }
             }
             .environment(appState)

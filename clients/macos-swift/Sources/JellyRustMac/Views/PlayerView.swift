@@ -19,6 +19,7 @@ struct PlayerView: View {
     @State private var progressSyncTask: Task<Void, Never>? = nil
     @State private var keyMonitor: Any? = nil
     @State private var hasReportedStop: Bool = false
+    @State private var isFullscreenWindow: Bool = false
 
     private var item: MediaItemDto { request.item }
 
@@ -241,9 +242,19 @@ struct PlayerView: View {
         }
         .onAppear {
             hasReportedStop = false
+            isFullscreenWindow = NSApp.keyWindow?.styleMask.contains(.fullScreen) == true
+            configureWindowChrome(forPlayer: true)
             installKeyboardMonitor()
             startProgressSyncLoop()
             revealControlsTemporarily()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
+            isFullscreenWindow = true
+            configureWindowChrome(forPlayer: true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
+            isFullscreenWindow = false
+            configureWindowChrome(forPlayer: true)
         }
         .onDisappear {
             if !hasReportedStop, let client = state.client {
@@ -449,7 +460,7 @@ struct PlayerView: View {
             }
         }
         .padding(.horizontal, 18)
-        .padding(.top, 14)
+        .padding(.top, isFullscreenWindow ? 14 : 34)
         .padding(.bottom, 22)
         .background(
             LinearGradient(
@@ -899,12 +910,31 @@ struct PlayerView: View {
         }
     }
 
+    private func configureWindowChrome(forPlayer: Bool) {
+        DispatchQueue.main.async {
+            guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.canBecomeKey }) else {
+                return
+            }
+            if forPlayer {
+                window.toolbar?.isVisible = false
+                window.titleVisibility = .hidden
+                window.titlebarAppearsTransparent = true
+                window.styleMask.insert(.fullSizeContentView)
+            } else {
+                window.titlebarAppearsTransparent = false
+                window.titleVisibility = .visible
+                window.toolbar?.isVisible = true
+            }
+        }
+    }
+
     private func cleanupAndShutdown() {
         hideControlsTask?.cancel()
         hideControlsTask = nil
         progressSyncTask?.cancel()
         progressSyncTask = nil
         removeKeyboardMonitor()
+        configureWindowChrome(forPlayer: false)
         engine.shutdown()
     }
 
