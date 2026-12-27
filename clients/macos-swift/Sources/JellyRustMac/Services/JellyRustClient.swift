@@ -37,6 +37,7 @@ actor JellyRustClient {
         }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         req.httpMethod = method
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let body {
             req.httpBody = body
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -98,7 +99,8 @@ actor JellyRustClient {
         }
         if !query.isEmpty { comps?.queryItems = query }
         guard let url = comps?.url else { throw JellyRustAPIError.invalidURL }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let token {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
@@ -127,7 +129,8 @@ actor JellyRustClient {
         }
         if !query.isEmpty { comps?.queryItems = query }
         guard let url = comps?.url else { throw JellyRustAPIError.invalidURL }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         if let token {
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             req.setValue(token, forHTTPHeaderField: "X-Emby-Token")

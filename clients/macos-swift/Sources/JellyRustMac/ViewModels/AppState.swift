@@ -9,6 +9,13 @@ enum SidebarSection: Hashable {
     case library(String)
 }
 
+enum LibrarySortMode: String, CaseIterable, Identifiable {
+    case recent = "Terbaru"
+    case title = "Judul A–Z"
+
+    var id: String { rawValue }
+}
+
 @MainActor
 @Observable
 final class AppState {
@@ -23,6 +30,7 @@ final class AppState {
     var libraries: [LibraryDto] = []
     var selectedSection: SidebarSection = .home
     var filterUnwatched: Bool = false
+    var sortMode: LibrarySortMode = .recent
     var shows: [SeriesDto] = []
     var activeSeriesDetail: SeriesDetailDto? = nil
     var selectedSeasonNumber: Int = 1
@@ -36,6 +44,7 @@ final class AppState {
     var isLoading: Bool = false
 
     private(set) var client: JellyRustClient?
+    private var refreshGeneration: Int = 0
 
     var selectedLibraryId: String? {
         if case let .library(id) = selectedSection { return id }
@@ -47,13 +56,51 @@ final class AppState {
         return libraries.first(where: { $0.id == id })
     }
 
+    var showLibraryIds: Set<String> {
+        Set(libraries.filter { $0.kind.lowercased() == "shows" }.map(\.id))
+    }
+
     var filteredItems: [MediaItemDto] {
         filterUnwatched ? items.filter { !$0.played } : items
     }
 
-    /// Movies / standalone videos only (excludes loose TV episodes so Serial & Movie shelves stay consistent).
+    /// Movies / standalone videos only (strictly excludes TV series episodes & items from TV Show libraries).
     var movieItems: [MediaItemDto] {
-        filteredItems.filter { $0.kind != "episode" }
+        let showLibs = showLibraryIds
+        return filteredItems.filter { item in
+            if item.isEpisode { return false }
+            if showLibs.contains(item.libraryId) { return false }
+            if let libId = selectedLibraryId, item.libraryId != libId { return false }
+            return true
+        }
+    }
+
+    /// Shows strictly scoped to the selected library (or all shows when not inside a specific library).
+    var scopedShows: [SeriesDto] {
+        if let libId = selectedLibraryId {
+            return shows.filter { $0.libraryId == libId }
+        }
+        return shows
+    }
+
+    /// Pure movies sorted newest first (so newly uploaded/scanned movies always appear first on Home).
+    var newestMovieItems: [MediaItemDto] {
+        movieItems.sorted { a, b in
+            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+            return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
+        }
+    }
+
+    /// Pure movies sorted according to the user's selected library sort order.
+    var sortedMovieItems: [MediaItemDto] {
+        switch sortMode {
+        case .recent:
+            return newestMovieItems
+        case .title:
+            return movieItems.sorted {
+                $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        }
     }
 
     /// Synchronous URL builder for 0ms PosterCache memory lookups without actor hops.
@@ -125,20 +172,39 @@ final class AppState {
 
     func refreshAll() async {
         guard let client else { return }
-        do {
-            libraries = try await client.listLibraries()
-            let query = selectedSection == .search ? searchQuery : nil
-            let libId = selectedLibraryId
+        refreshGeneration += 1
+        let gen = refreshGeneration
+        let query = selectedSection == .search ? searchQuery : nil
+        let libId = selectedLibraryId
 
+        do {
+            let freshLibraries = try await client.listLibraries()
             async let showsTask = client.listShows(libraryId: libId, search: query)
             async let resumeTask = client.getResumeItems()
             async let itemsTask = client.listItems(libraryId: libId, search: query)
 
-            shows = try await showsTask
-            resumeItems = try await resumeTask
-            items = try await itemsTask
+            let freshShows = try await showsTask
+            let freshResume = try await resumeTask
+            let freshItems = try await itemsTask
+
+            guard gen == refreshGeneration else { return }
+
+            libraries = freshLibraries
+            shows = freshShows
+            resumeItems = freshResume
+            items = freshItems
+            errorMessage = nil
         } catch {
-            errorMessage = error.localizedDescription
+            if gen == refreshGeneration {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func refreshCatalogManually() async {
+        await refreshAll()
+        if errorMessage == nil {
+            statusMessage = "Katalog diperbarui · \(movieItems.count) film, \(scopedShows.count) serial."
         }
     }
 

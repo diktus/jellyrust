@@ -70,11 +70,11 @@ struct LibraryView: View {
             .toolbar {
                 ToolbarItem {
                     Button {
-                        Task { await state.refreshAll() }
+                        Task { await state.refreshCatalogManually() }
                     } label: {
                         Label("Refresh", systemImage: "arrow.clockwise")
                     }
-                    .help("Sinkronkan daftar Lanjutkan Menonton & katalog dari server")
+                    .help("Sinkronkan katalog film terbaru & Lanjutkan Menonton dari server")
                 }
                 if state.selectedLibraryId != nil && state.user?.isAdmin == true {
                     ToolbarItem {
@@ -91,6 +91,23 @@ struct LibraryView: View {
     private var mainStage: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 26) {
+                if let err = state.errorMessage {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                        Text(err)
+                            .font(.caption.bold())
+                            .foregroundStyle(CinemaColors.textPrimary)
+                        Spacer()
+                        Button("✕") { state.errorMessage = nil }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(CinemaColors.textSecondary)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color.red.opacity(0.22), in: RoundedRectangle(cornerRadius: 10))
+                }
+
                 if let msg = state.statusMessage {
                     HStack {
                         Image(systemName: "info.circle.fill")
@@ -126,7 +143,7 @@ struct LibraryView: View {
     // MARK: - Beranda (Netflix Hero + Continue Watching + 2:3 Shelves)
     @ViewBuilder
     private var homeCinemaSection: some View {
-        if let hero = state.resumeItems.first ?? state.movieItems.first ?? state.items.first {
+        if let hero = state.resumeItems.first ?? state.newestMovieItems.first ?? state.items.first {
             HeroSpotlightView(
                 item: hero,
                 onPlay: { state.startPlayback(hero, resume: hero.hasResume) },
@@ -182,12 +199,18 @@ struct LibraryView: View {
                     .font(.title3.bold())
                     .foregroundStyle(CinemaColors.textPrimary)
                 Spacer()
-                Button("Lihat Semua →") { state.selectedSection = .allLibraries }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(CinemaColors.accentCyanBright)
-                    .font(.caption.bold())
+                Button("Lihat Semua →") {
+                    if let movieLib = state.libraries.first(where: { $0.kind.lowercased() == "movies" }) {
+                        state.selectedSection = .library(movieLib.id)
+                    } else {
+                        state.selectedSection = .allLibraries
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(CinemaColors.accentCyanBright)
+                .font(.caption.bold())
             }
-            if state.movieItems.isEmpty {
+            if state.newestMovieItems.isEmpty {
                 ContentUnavailableView(
                     "Belum ada film",
                     systemImage: "film.stack",
@@ -196,7 +219,7 @@ struct LibraryView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
-                        ForEach(state.movieItems.prefix(20)) { item in
+                        ForEach(state.newestMovieItems.prefix(24)) { item in
                             PosterCardView(item: item) {
                                 Task { await state.openItemDetail(item) }
                             }
@@ -213,15 +236,35 @@ struct LibraryView: View {
     private var libraryGridSection: some View {
         @Bindable var bindableState = state
         let currentLib = state.selectedLibrary
-        let isShowsLibrary = currentLib?.kind == "shows"
-        let isMoviesLibrary = currentLib?.kind == "movies"
+        let isShowsLibrary = currentLib?.kind.lowercased() == "shows"
+        let isMoviesLibrary = currentLib?.kind.lowercased() == "movies"
+        let scopedShows = state.scopedShows
+        let sortedMovies = state.sortedMovieItems
 
-        HStack {
-            Text(currentLib?.name ?? "Semua Pustaka")
-                .font(.title.bold())
-                .foregroundStyle(CinemaColors.textPrimary)
+        HStack(spacing: 12) {
+            if isMoviesLibrary {
+                Text("\(currentLib?.name ?? "Film") (\(sortedMovies.count))")
+                    .font(.title.bold())
+                    .foregroundStyle(CinemaColors.textPrimary)
+            } else if isShowsLibrary {
+                Text("\(currentLib?.name ?? "Serial TV") (\(scopedShows.count))")
+                    .font(.title.bold())
+                    .foregroundStyle(CinemaColors.textPrimary)
+            } else {
+                Text(currentLib?.name ?? "Semua Pustaka")
+                    .font(.title.bold())
+                    .foregroundStyle(CinemaColors.textPrimary)
+            }
             Spacer()
             if !isShowsLibrary {
+                Picker("Urutkan", selection: $bindableState.sortMode) {
+                    ForEach(LibrarySortMode.allCases) { mode in
+                        Text(mode.rawValue).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 180)
+
                 Toggle("Belum Ditonton", isOn: $bindableState.filterUnwatched)
                     .toggleStyle(.button)
                     .tint(CinemaColors.accentCyan)
@@ -230,7 +273,7 @@ struct LibraryView: View {
 
         if isShowsLibrary {
             // Library Serial TV: selalu tampilkan per serial (bukan episode acak!)
-            if state.shows.isEmpty {
+            if scopedShows.isEmpty {
                 ContentUnavailableView(
                     "Belum ada Serial TV",
                     systemImage: "tv",
@@ -238,7 +281,7 @@ struct LibraryView: View {
                 )
             } else {
                 LazyVGrid(columns: posterGridColumns, spacing: 18) {
-                    ForEach(state.shows) { show in
+                    ForEach(scopedShows) { show in
                         SeriesPosterCardView(show: show) {
                             Task { await state.openSeries(show.id) }
                         }
@@ -246,16 +289,16 @@ struct LibraryView: View {
                 }
             }
         } else if isMoviesLibrary {
-            // Library Movie: hanya tampilkan film (tanpa episode serial)
-            if state.movieItems.isEmpty {
+            // Library Movie: hanya tampilkan film saja (tanpa serial / episode TV)
+            if sortedMovies.isEmpty {
                 ContentUnavailableView(
                     "Tidak ada film",
                     systemImage: "film.stack",
-                    description: Text("Belum ada film yang sesuai filter ini.")
+                    description: Text("Belum ada film yang sesuai filter ini. Klik tombol Refresh di kanan atas jika baru selesai scan.")
                 )
             } else {
                 LazyVGrid(columns: posterGridColumns, spacing: 18) {
-                    ForEach(state.movieItems) { item in
+                    ForEach(sortedMovies) { item in
                         PosterCardView(item: item) {
                             Task { await state.openItemDetail(item) }
                         }
@@ -263,13 +306,13 @@ struct LibraryView: View {
                 }
             }
         } else {
-            // Semua Pustaka / Mixed: pisahkan secara konsisten Serial TV (per serial) & Film
-            if !state.shows.isEmpty {
-                Text("Serial TV (\(state.shows.count))")
+            // Semua Pustaka / Mixed: pisahkan secara konsisten Serial TV (per serial) & Film murni
+            if !scopedShows.isEmpty {
+                Text("Serial TV (\(scopedShows.count))")
                     .font(.title3.bold())
                     .foregroundStyle(CinemaColors.textPrimary)
                 LazyVGrid(columns: posterGridColumns, spacing: 18) {
-                    ForEach(state.shows) { show in
+                    ForEach(scopedShows) { show in
                         SeriesPosterCardView(show: show) {
                             Task { await state.openSeries(show.id) }
                         }
@@ -277,13 +320,13 @@ struct LibraryView: View {
                 }
             }
 
-            if !state.movieItems.isEmpty {
-                Text("Film (\(state.movieItems.count))")
+            if !sortedMovies.isEmpty {
+                Text("Film (\(sortedMovies.count))")
                     .font(.title3.bold())
                     .foregroundStyle(CinemaColors.textPrimary)
-                    .padding(.top, state.shows.isEmpty ? 0 : 8)
+                    .padding(.top, scopedShows.isEmpty ? 0 : 8)
                 LazyVGrid(columns: posterGridColumns, spacing: 18) {
-                    ForEach(state.movieItems) { item in
+                    ForEach(sortedMovies) { item in
                         PosterCardView(item: item) {
                             Task { await state.openItemDetail(item) }
                         }
@@ -291,7 +334,7 @@ struct LibraryView: View {
                 }
             }
 
-            if state.shows.isEmpty && state.movieItems.isEmpty {
+            if scopedShows.isEmpty && sortedMovies.isEmpty {
                 ContentUnavailableView(
                     "Tidak ada media",
                     systemImage: "film.stack",
@@ -637,7 +680,7 @@ private struct PosterCardView: View {
                     PosterImageView(
                         relativePath: item.posterUrl,
                         title: item.title,
-                        badgeLabel: item.kind == "episode" ? "EPISODE" : "MOVIE",
+                        badgeLabel: item.isEpisode ? "EPISODE" : "MOVIE",
                         aspectRatio: 2 / 3
                     )
 

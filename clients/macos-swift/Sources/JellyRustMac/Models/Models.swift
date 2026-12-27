@@ -120,6 +120,12 @@ struct MediaItemDto: Codable, Identifiable, Hashable, Sendable {
         return title
     }
 
+    var isEpisode: Bool {
+        if let sid = seriesId, !sid.isEmpty { return true }
+        if seasonNumber != nil || episodeNumber != nil { return true }
+        return kind.lowercased() == "episode"
+    }
+
     var hasResume: Bool {
         playbackPositionSecs > 10 && !played
     }
