@@ -1,0 +1,45 @@
+name: Publish Prebuilt Binaries to GitHub Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to attach prebuilt binaries (Android APK, STB server, Windows Slint)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  publish-prebuilt:
+    name: Upload Prebuilt Assets to Release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Upload prebuilt binaries & installer to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            TAG="v0.1.0"
+          fi
+
+          mkdir -p release-assets
+          cp prebuilt/JellyRust-Android.apk release-assets/
+          cp prebuilt/jellyrust-windows-slint.exe release-assets/JellyRust-Windows-Slint-x86_64.exe
+          cp prebuilt/jellyrust-server-linux-aarch64 release-assets/
+          cp prebuilt/jellyrust-server-linux-armv7 release-assets/
+          cp prebuilt/jellyrust-server-linux-x86_64 release-assets/
+          cp prebuilt/SHA256SUMS.txt release-assets/
+          cp installer.sh release-assets/
+
+          ls -lh release-assets/
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "JellyRust $TAG — Server (Armbian STB) & Client Apps" --notes "Precompiled JellyRust Server and native client builds."
+          fi
+
+          gh release upload "$TAG" release-assets/* --clobber
