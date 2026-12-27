@@ -24,6 +24,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.jellyrust.android.data.model.LibraryDto
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
@@ -226,6 +229,23 @@ private fun JellyRustAndroidApp(
         restoring = false
     }
 
+    // Auto-refresh Continue Watching & catalog whenever the app returns to foreground (e.g. after watching on macOS)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, currentUser, activePlayback) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && currentUser != null && activePlayback == null) {
+                refreshCatalog()
+                detailItem?.let { current ->
+                    scope.launch { runCatching { detailItem = repository.getItem(current.id) } }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     // Debounced live search
     LaunchedEffect(searchQuery, currentUser) {
         if (currentUser == null) return@LaunchedEffect
@@ -242,15 +262,9 @@ private fun JellyRustAndroidApp(
         }
     }
 
-    // Intuitive Android hardware/gesture Back navigation
-    BackHandler(enabled = activePlayback != null || detailItem != null || activeSeriesDetail != null || activeTab != MainTab.HOME) {
+    // Intuitive Android hardware/gesture Back navigation (PlayerScreen handles its own Back to sync stop progress first)
+    BackHandler(enabled = activePlayback == null && (detailItem != null || activeSeriesDetail != null || activeTab != MainTab.HOME)) {
         when {
-            activePlayback != null -> {
-                onSetFullscreen(false)
-                onUpdateAutoPip(false, Rational(16, 9))
-                activePlayback = null
-                refreshCatalog()
-            }
             detailItem != null -> detailItem = null
             activeSeriesDetail != null -> activeSeriesDetail = null
             activeTab != MainTab.HOME -> activeTab = MainTab.HOME
@@ -386,6 +400,7 @@ private fun JellyRustAndroidApp(
                 onSelectTab = { tab ->
                     activeTab = tab
                     if (tab != MainTab.SHOWS) activeSeriesDetail = null
+                    if (tab == MainTab.HOME) refreshCatalog()
                 },
                 onSelectLibrary = { id -> selectedLibraryId = id },
                 onOpenSeries = { sid -> openSeries(sid) },

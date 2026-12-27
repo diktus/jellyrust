@@ -18,6 +18,7 @@ struct PlayerView: View {
     @State private var hideControlsTask: Task<Void, Never>? = nil
     @State private var progressSyncTask: Task<Void, Never>? = nil
     @State private var keyMonitor: Any? = nil
+    @State private var hasReportedStop: Bool = false
 
     private var item: MediaItemDto { request.item }
 
@@ -228,12 +229,39 @@ struct PlayerView: View {
         .task(id: "\(item.id)-\(mode.rawValue)") {
             await loadStream()
         }
+        .onChange(of: engine.isPaused) { _, paused in
+            if paused && engine.isLoaded && engine.position > 1.0 {
+                Task { await syncProgress(stopped: false) }
+            }
+        }
+        .onChange(of: engine.eofReached) { _, reached in
+            if reached && engine.isLoaded {
+                Task { await syncProgress(stopped: true, explicitPlayed: true) }
+            }
+        }
         .onAppear {
+            hasReportedStop = false
             installKeyboardMonitor()
             startProgressSyncLoop()
             revealControlsTemporarily()
         }
         .onDisappear {
+            if !hasReportedStop, let client = state.client {
+                let loaded = engine.isLoaded
+                let eof = engine.eofReached
+                let pos = eof ? max(engine.position, engine.duration) : engine.position
+                let itemId = item.id
+                if loaded && (eof || (pos.isFinite && pos > 1.0)) {
+                    hasReportedStop = true
+                    Task.detached {
+                        await client.reportStopped(
+                            itemId: itemId,
+                            positionSecs: pos,
+                            played: eof ? true : nil
+                        )
+                    }
+                }
+            }
             cleanupAndShutdown()
         }
     }
@@ -690,7 +718,9 @@ struct PlayerView: View {
             }
         }
 
-        let startPos = (request.resume && freshItem.hasResume) ? freshItem.playbackPositionSecs : 0
+        let startPos = (request.resume && !freshItem.played && freshItem.playbackPositionSecs > 1.0)
+            ? freshItem.playbackPositionSecs
+            : 0
         engine.loadStream(
             url: url,
             headers: headers,
@@ -750,8 +780,10 @@ struct PlayerView: View {
         if let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
             win.toggleFullScreen(nil)
         }
+        hasReportedStop = true
+        let eof = engine.eofReached
         Task {
-            await syncProgress(stopped: true)
+            await syncProgress(stopped: true, explicitPlayed: eof ? true : nil)
             cleanupAndShutdown()
             onClose()
         }
@@ -850,12 +882,18 @@ struct PlayerView: View {
         }
     }
 
-    private func syncProgress(stopped: Bool) async {
+    private func syncProgress(stopped: Bool, explicitPlayed: Bool? = nil) async {
         guard let client = state.client else { return }
-        let secs = engine.position
-        guard secs.isFinite && secs >= 0 else { return }
+        guard engine.isLoaded else { return }
+        let isEof = explicitPlayed == true || engine.eofReached
+        let secs = isEof ? max(engine.position, engine.duration) : engine.position
+        guard secs.isFinite && (isEof || secs > 1.0) else { return }
         if stopped {
-            await client.reportStopped(itemId: item.id, positionSecs: secs)
+            await client.reportStopped(
+                itemId: item.id,
+                positionSecs: secs,
+                played: explicitPlayed ?? (engine.eofReached ? true : nil)
+            )
         } else {
             await client.reportProgress(itemId: item.id, positionSecs: secs, isPaused: engine.isPaused)
         }

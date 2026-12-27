@@ -33,6 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
@@ -53,6 +56,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class LiveCodecInfo(
     val videoCodec: String? = null,
@@ -128,15 +132,68 @@ fun PlayerScreen(
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     // Always default to Direct Play when STB transcoding is disabled (avoids 501 on .mkv/.avi).
     var streamMode by remember(item.id) { mutableStateOf(StreamMode.DIRECT) }
     var showCodecPanel by remember(item.id) { mutableStateOf(false) }
     var liveCodec by remember(item.id) { mutableStateOf(LiveCodecInfo()) }
+    var hasMediaReady by remember(item.id) { mutableStateOf(false) }
+    var playbackEnded by remember(item.id) { mutableStateOf(false) }
+    var hasReportedStop by remember(item.id) { mutableStateOf(false) }
+    var isClosing by remember(item.id) { mutableStateOf(false) }
     var isFullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var resizeBanner by remember { mutableStateOf<String?>(null) }
     val manager = remember { MediaPlayerManager(context, repository) }
+
+    val currentItem by rememberUpdatedState(item)
+    val currentReady by rememberUpdatedState(hasMediaReady)
+    val currentEnded by rememberUpdatedState(playbackEnded)
+    val currentReportedStop by rememberUpdatedState(hasReportedStop)
+
+    fun effectiveDurationSeconds(target: MediaItemDto): Double {
+        val exoDur = manager.exoPlayer.duration
+        return if (exoDur > 0L) exoDur / 1000.0 else (target.durationSecs ?: 0.0)
+    }
+
+    fun closeWithSync() {
+        if (isClosing) return
+        isClosing = true
+        if (isFullscreen) {
+            isFullscreen = false
+            onSetFullscreen(false)
+        }
+        onUpdateAutoPip(false, Rational(16, 9))
+
+        val target = currentItem
+        val ended = currentEnded
+        val ready = currentReady
+        val pos = manager.currentPositionSeconds()
+        val dur = effectiveDurationSeconds(target)
+        val shouldReport = !currentReportedStop && (ended || (ready && pos > 1.0))
+        if (shouldReport) {
+            hasReportedStop = true
+        }
+        manager.exoPlayer.pause()
+
+        scope.launch {
+            if (shouldReport) {
+                val finalPos = if (ended) maxOf(pos, dur) else pos
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        repository.reportStopped(
+                            itemId = target.id,
+                            positionSecs = finalPos,
+                            played = if (ended) true else null,
+                        )
+                    }
+                }
+            }
+            onClose()
+        }
+    }
 
     val effWidth = liveCodec.width ?: item.width
     val effHeight = liveCodec.height ?: item.height
@@ -148,10 +205,14 @@ fun PlayerScreen(
         }
     }
 
-    // Press Back while in fullscreen exits fullscreen cleanly first before closing player
-    BackHandler(enabled = isFullscreen && !isInPipMode) {
-        isFullscreen = false
-        onSetFullscreen(false)
+    // Press Back exits fullscreen first, then awaits server progress sync before closing player
+    BackHandler(enabled = !isInPipMode) {
+        if (isFullscreen) {
+            isFullscreen = false
+            onSetFullscreen(false)
+        } else {
+            closeWithSync()
+        }
     }
 
     // Keep Android 12+ auto-PiP params synced with current video aspect ratio
@@ -167,15 +228,19 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(item.id, streamMode) {
+        // Fetch fresh item state from server so resume position reflects progress from other devices (e.g. macOS)
+        val freshItem = withContext(Dispatchers.IO) {
+            runCatching { repository.getItem(item.id) }.getOrNull()
+        } ?: item
         val resumePos = when {
-            manager.currentPositionSeconds() > 2.0 -> manager.currentPositionSeconds()
-            resume && !item.played -> item.playbackPositionSecs
+            hasMediaReady && manager.currentPositionSeconds() > 2.0 -> manager.currentPositionSeconds()
+            resume && !freshItem.played && freshItem.playbackPositionSecs > 1.0 -> freshItem.playbackPositionSecs
             else -> 0.0
         }
-        manager.loadItem(item, streamMode, resumePos)
+        manager.loadItem(freshItem, streamMode, resumePos)
     }
 
-    // Listen for playback end, track/codec changes, and live video size from ExoPlayer
+    // Listen for playback end, pause, track/codec changes, and live video size from ExoPlayer
     DisposableEffect(item.id, nextQueue) {
         fun refreshLiveFormats() {
             val vf = manager.exoPlayer.videoFormat
@@ -219,13 +284,29 @@ fun PlayerScreen(
                 refreshLiveFormats()
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying && hasMediaReady && !playbackEnded && !hasReportedStop) {
+                    val pos = manager.currentPositionSeconds()
+                    if (pos > 1.0) {
+                        val itemId = item.id
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching { repository.reportProgress(itemId, pos, isPaused = true) }
+                        }
+                    }
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
+                    hasMediaReady = true
                     refreshLiveFormats()
                 } else if (playbackState == Player.STATE_ENDED) {
-                    val pos = manager.currentPositionSeconds()
+                    playbackEnded = true
+                    hasReportedStop = true
+                    val pos = maxOf(manager.currentPositionSeconds(), effectiveDurationSeconds(item))
+                    val itemId = item.id
                     CoroutineScope(Dispatchers.IO).launch {
-                        runCatching { repository.reportStopped(item.id, pos, played = true) }
+                        runCatching { repository.reportStopped(itemId, pos, played = true) }
                     }
                     if (nextQueue.isNotEmpty()) {
                         onPlayNext(nextQueue.first(), nextQueue.drop(1))
@@ -239,13 +320,37 @@ fun PlayerScreen(
         }
     }
 
+    // Sync progress immediately when app goes to background / screen locks (ON_PAUSE / ON_STOP)
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                if (!currentReportedStop && currentReady && !currentEnded) {
+                    val pos = manager.currentPositionSeconds()
+                    if (pos > 1.0) {
+                        val itemId = currentItem.id
+                        CoroutineScope(Dispatchers.IO).launch {
+                            runCatching { repository.reportProgress(itemId, pos, isPaused = true) }
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     // Periodically sync playback progress back to the Rust server every 5 seconds.
     LaunchedEffect(item.id) {
         while (true) {
             delay(5_000)
-            if (manager.exoPlayer.isPlaying) {
-                runCatching {
-                    repository.reportProgress(item.id, manager.currentPositionSeconds(), isPaused = false)
+            if (hasMediaReady && manager.exoPlayer.isPlaying) {
+                val pos = manager.currentPositionSeconds()
+                if (pos > 1.0) {
+                    runCatching {
+                        repository.reportProgress(item.id, pos, isPaused = false)
+                    }
                 }
             }
         }
@@ -255,9 +360,22 @@ fun PlayerScreen(
         onDispose {
             onSetFullscreen(false)
             onUpdateAutoPip(false, Rational(16, 9))
+            val target = currentItem
+            val ended = currentEnded
+            val ready = currentReady
             val pos = manager.currentPositionSeconds()
-            CoroutineScope(Dispatchers.IO).launch {
-                runCatching { repository.reportStopped(item.id, pos) }
+            val dur = effectiveDurationSeconds(target)
+            if (!currentReportedStop && (ended || (ready && pos > 1.0))) {
+                val finalPos = if (ended) maxOf(pos, dur) else pos
+                CoroutineScope(Dispatchers.IO).launch {
+                    runCatching {
+                        repository.reportStopped(
+                            itemId = target.id,
+                            positionSecs = finalPos,
+                            played = if (ended) true else null,
+                        )
+                    }
+                }
             }
             manager.release()
         }
@@ -344,13 +462,7 @@ fun PlayerScreen(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 IconButton(
-                    onClick = {
-                        if (isFullscreen) {
-                            isFullscreen = false
-                            onSetFullscreen(false)
-                        }
-                        onClose()
-                    },
+                    onClick = { closeWithSync() },
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)

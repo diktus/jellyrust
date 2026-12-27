@@ -21,7 +21,10 @@ actor JellyRustClient {
     init(baseURL: String, token: String? = nil) {
         self.baseURL = baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         self.token = token
-        self.session = URLSession(configuration: .default)
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        self.session = URLSession(configuration: config)
     }
 
     func setToken(_ token: String?) {
@@ -32,7 +35,7 @@ actor JellyRustClient {
         guard let url = URL(string: "\(baseURL)\(path)") else {
             throw JellyRustAPIError.invalidURL
         }
-        var req = URLRequest(url: url)
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         req.httpMethod = method
         if let body {
             req.httpBody = body

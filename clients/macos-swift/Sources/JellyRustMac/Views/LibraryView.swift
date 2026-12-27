@@ -68,6 +68,14 @@ struct LibraryView: View {
             }
             .background(CinemaColors.canvas)
             .toolbar {
+                ToolbarItem {
+                    Button {
+                        Task { await state.refreshAll() }
+                    } label: {
+                        Label("Refresh", systemImage: "arrow.clockwise")
+                    }
+                    .help("Sinkronkan daftar Lanjutkan Menonton & katalog dari server")
+                }
                 if state.selectedLibraryId != nil && state.user?.isAdmin == true {
                     ToolbarItem {
                         Button("Scan Folder") {

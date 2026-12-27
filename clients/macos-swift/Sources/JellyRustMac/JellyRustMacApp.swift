@@ -100,9 +100,15 @@ struct JellyRustMacApp: App {
                                 },
                                 onClose: {
                                     appState.activePlayback = nil
-                                    Task { await appState.refreshAll() }
+                                    Task {
+                                        await appState.refreshAll()
+                                        if let current = appState.selectedItem {
+                                            await appState.openItemDetail(current)
+                                        }
+                                    }
                                 }
                             )
+                            .id(req.id)
                             .transition(.opacity)
                         }
                     }
@@ -114,6 +120,15 @@ struct JellyRustMacApp: App {
             .frame(minWidth: 1020, minHeight: 660)
             .task {
                 await appState.restoreSessionIfAvailable()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                guard appState.user != nil, appState.activePlayback == nil else { return }
+                Task {
+                    await appState.refreshAll()
+                    if let current = appState.selectedItem {
+                        await appState.openItemDetail(current)
+                    }
+                }
             }
         }
     }
