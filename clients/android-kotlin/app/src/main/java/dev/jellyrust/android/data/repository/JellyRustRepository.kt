@@ -127,6 +127,22 @@ class JellyRustRepository(context: Context) {
     suspend fun refreshShowArtwork(seriesId: String): ArtworkRefreshResult =
         requireNotNull(api).refreshShowArtwork(seriesId)
 
+    suspend fun uploadSubtitle(
+        itemId: String,
+        filename: String,
+        content: String,
+        language: String? = null,
+        title: String? = null,
+    ) = requireNotNull(api).uploadSubtitle(
+        itemId,
+        dev.jellyrust.android.data.model.UploadSubtitleRequest(
+            filename = filename,
+            content = content,
+            language = language,
+            title = title,
+        ),
+    )
+
     suspend fun reportProgress(itemId: String, positionSecs: Double, isPaused: Boolean, played: Boolean? = null) {
         requireNotNull(api).reportProgress(
             PlaybackProgressRequest(

@@ -137,6 +137,14 @@ pub fn build_router(state: AppState) -> Router {
             "/Videos/:id/Subtitles/:sub_id/Stream.vtt",
             get(streaming::subtitle_vtt),
         )
+        .route(
+            "/Items/:id/Subtitles",
+            axum::routing::post(streaming::upload_item_subtitle),
+        )
+        .route(
+            "/Items/:id/Subtitles/:sub_id",
+            delete(streaming::delete_item_subtitle),
+        )
         // Playback Progress Sync
         .route(
             "/Sessions/Playing/Progress",

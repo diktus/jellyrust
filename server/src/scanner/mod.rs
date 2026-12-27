@@ -369,11 +369,13 @@ pub async fn scan_library(
             }
         }
 
-        // Re-index subtitles cleanly for this item.
-        sqlx::query("DELETE FROM subtitles WHERE item_id = ?")
-            .bind(&item_id)
-            .execute(pool)
-            .await?;
+        // Re-index local sidecar subtitles cleanly while preserving user-uploaded subtitles.
+        sqlx::query(
+            "DELETE FROM subtitles WHERE item_id = ? AND (file_path IS NULL OR file_path NOT LIKE '%uploaded_subtitles%')",
+        )
+        .bind(&item_id)
+        .execute(pool)
+        .await?;
 
         for (sub_path, lang, sub_title) in find_sidecar_subtitles(&path) {
             let sub_id = uuid::Uuid::new_v4().to_string();

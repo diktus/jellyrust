@@ -1,26 +1,35 @@
 package dev.jellyrust.android.ui.screens
 
+import android.provider.OpenableColumns
 import android.util.Rational
 import android.view.View
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +56,7 @@ import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.StreamMode
 import dev.jellyrust.android.data.repository.JellyRustRepository
 import dev.jellyrust.android.player.MediaPlayerManager
+import dev.jellyrust.android.player.PlayerTrackOption
 import dev.jellyrust.android.ui.components.displayItemTitle
 import dev.jellyrust.android.ui.components.formatBytes
 import dev.jellyrust.android.ui.components.formatDuration
@@ -137,7 +147,13 @@ fun PlayerScreen(
     // Always default to Direct Play when STB transcoding is disabled (avoids 501 on .mkv/.avi).
     var streamMode by remember(item.id) { mutableStateOf(StreamMode.DIRECT) }
     var showCodecPanel by remember(item.id) { mutableStateOf(false) }
+    var showTrackMenu by remember(item.id) { mutableStateOf(false) }
     var liveCodec by remember(item.id) { mutableStateOf(LiveCodecInfo()) }
+    var subtitleTracks by remember(item.id) { mutableStateOf<List<PlayerTrackOption>>(emptyList()) }
+    var audioTracks by remember(item.id) { mutableStateOf<List<PlayerTrackOption>>(emptyList()) }
+    var subtitlesDisabled by remember(item.id) { mutableStateOf(false) }
+    var isUploadingSub by remember(item.id) { mutableStateOf(false) }
+    var activeItem by remember(item.id) { mutableStateOf(item) }
     var hasMediaReady by remember(item.id) { mutableStateOf(false) }
     var playbackEnded by remember(item.id) { mutableStateOf(false) }
     var hasReportedStop by remember(item.id) { mutableStateOf(false) }
@@ -148,10 +164,70 @@ fun PlayerScreen(
     var resizeBanner by remember { mutableStateOf<String?>(null) }
     val manager = remember { MediaPlayerManager(context, repository) }
 
-    val currentItem by rememberUpdatedState(item)
+    val currentItem by rememberUpdatedState(activeItem)
     val currentReady by rememberUpdatedState(hasMediaReady)
     val currentEnded by rememberUpdatedState(playbackEnded)
     val currentReportedStop by rememberUpdatedState(hasReportedStop)
+
+    fun refreshTracksState() {
+        subtitleTracks = manager.listSubtitleTracks()
+        audioTracks = manager.listAudioTracks()
+        subtitlesDisabled = manager.isSubtitleDisabled()
+    }
+
+    val subtitleUploadLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isUploadingSub = true
+            try {
+                val (fileName, textContent) = withContext(Dispatchers.IO) {
+                    var resolvedName = "subtitle.srt"
+                    context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0 && cursor.moveToFirst()) {
+                            resolvedName = cursor.getString(nameIdx) ?: resolvedName
+                        }
+                    }
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: throw IllegalStateException("Tidak dapat membaca file subtitle")
+                    val decoded = try {
+                        String(bytes, Charsets.UTF_8)
+                    } catch (_: Exception) {
+                        String(bytes, Charsets.ISO_8859_1)
+                    }
+                    resolvedName to decoded
+                }
+
+                val uploaded = withContext(Dispatchers.IO) {
+                    repository.uploadSubtitle(
+                        itemId = currentItem.id,
+                        filename = fileName,
+                        content = textContent,
+                    )
+                }
+                val fresh = withContext(Dispatchers.IO) {
+                    runCatching { repository.getItem(currentItem.id) }.getOrNull()
+                } ?: currentItem.copy(subtitles = currentItem.subtitles + uploaded)
+                activeItem = fresh
+
+                val resumeAt = manager.currentPositionSeconds()
+                manager.loadItem(
+                    item = fresh,
+                    mode = streamMode,
+                    startPositionSecs = resumeAt,
+                    preferredSubtitleId = uploaded.id,
+                )
+                showTrackMenu = false
+                resizeBanner = "Subtitle diupload & aktif: $fileName"
+            } catch (e: Exception) {
+                resizeBanner = "Gagal upload subtitle: ${e.localizedMessage ?: "error"}"
+            } finally {
+                isUploadingSub = false
+            }
+        }
+    }
 
     fun effectiveDurationSeconds(target: MediaItemDto): Double {
         val exoDur = manager.exoPlayer.duration
@@ -205,13 +281,16 @@ fun PlayerScreen(
         }
     }
 
-    // Press Back exits fullscreen first, then awaits server progress sync before closing player
+    // Press Back closes track/codec panels or fullscreen first, then awaits server progress sync before closing player
     BackHandler(enabled = !isInPipMode) {
-        if (isFullscreen) {
-            isFullscreen = false
-            onSetFullscreen(false)
-        } else {
-            closeWithSync()
+        when {
+            showTrackMenu -> showTrackMenu = false
+            showCodecPanel -> showCodecPanel = false
+            isFullscreen -> {
+                isFullscreen = false
+                onSetFullscreen(false)
+            }
+            else -> closeWithSync()
         }
     }
 
@@ -222,16 +301,17 @@ fun PlayerScreen(
 
     LaunchedEffect(resizeBanner) {
         if (resizeBanner != null) {
-            delay(1500)
+            delay(2200)
             resizeBanner = null
         }
     }
 
     LaunchedEffect(item.id, streamMode) {
-        // Fetch fresh item state from server so resume position reflects progress from other devices (e.g. macOS)
+        // Fetch fresh item state from server so resume position & latest subtitles reflect other devices
         val freshItem = withContext(Dispatchers.IO) {
             runCatching { repository.getItem(item.id) }.getOrNull()
         } ?: item
+        activeItem = freshItem
         val resumePos = when {
             hasMediaReady && manager.currentPositionSeconds() > 2.0 -> manager.currentPositionSeconds()
             resume && !freshItem.played && freshItem.playbackPositionSecs > 1.0 -> freshItem.playbackPositionSecs
@@ -270,6 +350,7 @@ fun PlayerScreen(
                 frameRate = vf?.frameRate?.takeIf { it > 0f } ?: liveCodec.frameRate,
                 bitrate = combinedBitrate ?: liveCodec.bitrate,
             )
+            refreshTracksState()
         }
 
         val listener = object : Player.Listener {
@@ -443,7 +524,7 @@ fun PlayerScreen(
 
         // Floating Translucent Cinema Overlay Top Bar (hidden cleanly in Pop-up PiP mode)
         AnimatedVisibility(
-            visible = !isInPipMode && (controlsVisible || showCodecPanel),
+            visible = !isInPipMode && (controlsVisible || showCodecPanel || showTrackMenu),
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.TopCenter),
@@ -530,6 +611,7 @@ fun PlayerScreen(
                 IconButton(
                     onClick = {
                         showCodecPanel = false
+                        showTrackMenu = false
                         onEnterPip(currentRatio)
                     },
                     modifier = Modifier
@@ -568,9 +650,36 @@ fun PlayerScreen(
                     )
                 }
 
+                // Subtitle & Audio Track Picker button
+                val hasActiveSub = !subtitlesDisabled && subtitleTracks.any { it.isSelected }
+                IconButton(
+                    onClick = {
+                        refreshTracksState()
+                        showCodecPanel = false
+                        showTrackMenu = !showTrackMenu
+                    },
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (showTrackMenu || hasActiveSub) CinemaColors.AccentCyan.copy(alpha = 0.35f)
+                            else Color.Black.copy(alpha = 0.48f)
+                        ),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ClosedCaption,
+                        contentDescription = "Pilih Subtitle & Audio",
+                        tint = if (showTrackMenu || hasActiveSub) CinemaColors.AccentCyanBright else Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
                 // Codec Info HUD button
                 IconButton(
-                    onClick = { showCodecPanel = !showCodecPanel },
+                    onClick = {
+                        showTrackMenu = false
+                        showCodecPanel = !showCodecPanel
+                    },
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
@@ -689,7 +798,10 @@ fun PlayerScreen(
                     }
                     CodecInfoRow(
                         "Subtitle",
-                        if (item.subtitles.isEmpty()) "Tidak ada" else "${item.subtitles.size} track (WebVTT)",
+                        run {
+                            val totalSubs = maxOf(activeItem.subtitles.size, subtitleTracks.size)
+                            if (totalSubs == 0) "Tidak ada" else "$totalSubs track (Embedded/Server)"
+                        },
                     )
                     CodecInfoRow(
                         "Mode Putar",
@@ -697,6 +809,199 @@ fun PlayerScreen(
                     )
                 }
             }
+        }
+
+        // Floating Translucent Subtitle & Audio Track Picker Card
+        if (!isInPipMode && showTrackMenu) {
+            Surface(
+                color = Color(0xEE0C1018),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, CinemaColors.AccentCyan.copy(alpha = 0.50f)),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .then(if (!isFullscreen) Modifier.statusBarsPadding() else Modifier)
+                    .padding(top = 60.dp, end = 14.dp, start = 14.dp, bottom = 24.dp)
+                    .widthIn(min = 270.dp, max = 340.dp)
+                    .heightIn(max = 420.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(14.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Subtitle & Audio",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = Color.White,
+                        )
+                        IconButton(
+                            onClick = { showTrackMenu = false },
+                            modifier = Modifier.size(28.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Tutup Menu Subtitle",
+                                tint = CinemaColors.TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = CinemaColors.Border)
+
+                    Text(
+                        text = "SUBTITLE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaColors.AccentCyanBright,
+                        fontWeight = FontWeight.Bold,
+                    )
+
+                    val noSubSelected = subtitlesDisabled || subtitleTracks.none { it.isSelected }
+                    TrackPickerRow(
+                        label = "Mati (Tanpa Subtitle)",
+                        selected = noSubSelected,
+                        onClick = {
+                            manager.selectSubtitleTrack(null)
+                            refreshTracksState()
+                            showTrackMenu = false
+                            resizeBanner = "Subtitle: Mati"
+                        },
+                    )
+
+                    if (subtitleTracks.isEmpty()) {
+                        Text(
+                            text = "Belum ada track subtitle terdeteksi untuk video ini.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CinemaColors.TextMuted,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    } else {
+                        subtitleTracks.forEach { opt ->
+                            val isSelected = !subtitlesDisabled && opt.isSelected
+                            TrackPickerRow(
+                                label = opt.label,
+                                selected = isSelected,
+                                onClick = {
+                                    manager.selectSubtitleTrack(opt)
+                                    refreshTracksState()
+                                    showTrackMenu = false
+                                    resizeBanner = "Subtitle: ${opt.label}"
+                                },
+                            )
+                        }
+                    }
+
+                    FilledTonalButton(
+                        onClick = {
+                            subtitleUploadLauncher.launch(arrayOf("*/*"))
+                        },
+                        enabled = !isUploadingSub,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = CinemaColors.AccentCyan.copy(alpha = 0.22f),
+                            contentColor = CinemaColors.AccentCyanBright,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                    ) {
+                        if (isUploadingSub) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = CinemaColors.AccentCyanBright,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text("Mengunggah subtitle...", style = MaterialTheme.typography.labelMedium)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Upload .SRT / .VTT (Sinkron Semua Perangkat)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    if (audioTracks.isNotEmpty()) {
+                        HorizontalDivider(
+                            color = CinemaColors.Border,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                        Text(
+                            text = "AUDIO",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaColors.AccentCyanBright,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        audioTracks.forEach { opt ->
+                            TrackPickerRow(
+                                label = opt.label,
+                                selected = opt.isSelected,
+                                onClick = {
+                                    manager.selectAudioTrack(opt)
+                                    refreshTracksState()
+                                    showTrackMenu = false
+                                    resizeBanner = "Audio: ${opt.label}"
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackPickerRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (selected) CinemaColors.AccentCyan.copy(alpha = 0.20f)
+                else Color.White.copy(alpha = 0.05f)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            color = if (selected) CinemaColors.AccentCyanBright else Color.White,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = "Aktif",
+                tint = CinemaColors.AccentCyanBright,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

@@ -26,9 +26,32 @@ pub fn srt_to_vtt(srt_input: &str) -> String {
     out
 }
 
+/// Decodes subtitle bytes tolerating UTF-8 (with/without BOM), UTF-16LE/BE, and Windows-1252/Latin-1.
+pub fn decode_subtitle_bytes(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let u16s: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&u16s);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => bytes.iter().map(|&b| b as char).collect(),
+    }
+}
+
 /// Loads an external `.vtt` or `.srt` subtitle file and returns WebVTT content.
 pub async fn load_external_subtitle_as_vtt(path: &Path) -> AppResult<String> {
-    let raw = tokio::fs::read_to_string(path).await?;
+    let bytes = tokio::fs::read(path).await?;
+    let raw = decode_subtitle_bytes(&bytes);
     let ext = path
         .extension()
         .and_then(|e| e.to_str())

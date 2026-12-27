@@ -208,26 +208,70 @@ fn match_series_folder_image(images: &[(String, String)]) -> Option<String> {
     None
 }
 
-/// Matches sidecar `.srt`/`.vtt` subtitles in the same Drive folder to a video's clean stem,
-/// tolerating backup version suffixes (`-v2026-...`) and language/release tails (e.g. `.ind.mkv`, `.id`).
+/// Matches sidecar `.srt`/`.vtt` subtitles in the same Drive folder to a video's clean stem.
+#[cfg(test)]
 pub(crate) fn match_sidecar_subtitles(
     media_clean_stem: &str,
     subtitles: &[(String, String, String)], // (drive_file_id, clean_stem, ext)
 ) -> Vec<(String, String, String, String)> {
+    match_sidecar_subtitles_smart(media_clean_stem, subtitles, false, None)
+}
+
+/// Smart sidecar subtitle matcher supporting:
+/// 1) Exact stem or prefix match (`Movie.1080p.id.srt` -> `Movie.1080p.mkv`)
+/// 2) Normalized movie title match (`Agak Laen (2024) Indo.srt` -> `Agak.Laen.2024.WEB-DL.mkv`)
+/// 3) Same `SxxExx` episode number match inside a TV season folder
+/// 4) Single-movie dedicated folder fallback (any `.srt`/`.vtt` in a 1-movie folder or its `Subs/` subfolder)
+pub(crate) fn match_sidecar_subtitles_smart(
+    media_clean_stem: &str,
+    subtitles: &[(String, String, String)], // (drive_file_id, clean_stem, ext)
+    is_sole_movie_in_folder: bool,
+    parsed_ep: Option<&episode::ParsedEpisode>,
+) -> Vec<(String, String, String, String)> {
     let target_lower = media_clean_stem.to_lowercase();
+    let target_movie_key = if parsed_ep.is_none() {
+        episode::movie_dedup_key(media_clean_stem)
+    } else {
+        String::new()
+    };
     let mut matched = Vec::new();
     let mut seen = HashSet::new();
 
     for (sub_id, sub_clean_stem, sub_ext) in subtitles {
         let sub_lower = sub_clean_stem.to_lowercase();
-        let tail = if sub_lower == target_lower {
+        let tail: Option<&str> = if sub_lower == target_lower {
             Some("")
         } else if let Some(rest) = sub_lower.strip_prefix(&target_lower) {
-            if rest.starts_with('.') || rest.starts_with('-') || rest.starts_with('_') || rest.starts_with(' ') {
+            if rest.starts_with('.')
+                || rest.starts_with('-')
+                || rest.starts_with('_')
+                || rest.starts_with(' ')
+            {
                 Some(rest)
             } else {
                 None
             }
+        } else if let Some(ep) = parsed_ep {
+            // Match subtitle in same season folder if it carries the exact same SxxExx code.
+            let fake_path = PathBuf::from(format!("{sub_clean_stem}.{sub_ext}"));
+            let sub_ep = episode::parse_episode_info(&fake_path, Path::new(""));
+            if let Some(se) = sub_ep {
+                if se.season_number == ep.season_number && se.episode_number == ep.episode_number {
+                    Some(sub_lower.as_str())
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else if is_sole_movie_in_folder {
+            // Dedicated folder containing a single movie: accept any .srt/.vtt in that folder / Subs/.
+            Some(sub_lower.as_str())
+        } else if !target_movie_key.is_empty()
+            && episode::movie_dedup_key(sub_clean_stem) == target_movie_key
+        {
+            // Different release tag / punctuation, same canonical movie title + year.
+            Some(sub_lower.as_str())
         } else {
             None
         };
@@ -240,26 +284,18 @@ pub(crate) fn match_sidecar_subtitles(
             continue;
         }
 
-        // Detect language token from remainder (e.g. `.ind.mkv`, `.id`, `.en`, `.ita...`)
-        let lang = rest
-            .split(['.', '-', '_', ' '])
-            .find(|tok| {
-                matches!(
-                    *tok,
-                    "id" | "ind" | "indo" | "en" | "eng" | "jp" | "jpn" | "ko" | "kor" | "zh"
-                        | "chi" | "fr" | "fre" | "de" | "ger" | "es" | "spa" | "it" | "ita"
-                        | "no" | "nor" | "ms" | "may" | "lim"
-                )
-            })
-            .map(|tok| match tok {
-                "ind" | "indo" => "id".to_string(),
-                "eng" => "en".to_string(),
-                other => other.to_string(),
-            })
+        // Detect language token from remainder or full subtitle stem.
+        let lang = detect_subtitle_lang(rest)
+            .or_else(|| detect_subtitle_lang(&sub_lower))
             .unwrap_or_else(|| "und".to_string());
 
         let label = if lang == "und" {
-            format!("Drive ({sub_ext})")
+            let short = sub_clean_stem.trim();
+            if short.is_empty() || short.len() > 36 {
+                format!("Drive ({sub_ext})")
+            } else {
+                format!("Drive · {short} ({sub_ext})")
+            }
         } else {
             format!("Drive {} ({sub_ext})", lang.to_uppercase())
         };
@@ -268,6 +304,24 @@ pub(crate) fn match_sidecar_subtitles(
     }
 
     matched
+}
+
+fn detect_subtitle_lang(text: &str) -> Option<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .find_map(|tok| match tok.to_lowercase().as_str() {
+            "id" | "ind" | "indo" | "indonesian" | "bahasa" => Some("id".to_string()),
+            "en" | "eng" | "english" => Some("en".to_string()),
+            "ms" | "may" | "malay" | "melayu" => Some("ms".to_string()),
+            "jp" | "jpn" | "japanese" => Some("jp".to_string()),
+            "ko" | "kor" | "korean" => Some("ko".to_string()),
+            "zh" | "chi" | "chinese" => Some("zh".to_string()),
+            "fr" | "fre" | "french" => Some("fr".to_string()),
+            "de" | "ger" | "german" => Some("de".to_string()),
+            "es" | "spa" | "spanish" => Some("es".to_string()),
+            "it" | "ita" | "italian" => Some("it".to_string()),
+            "no" | "nor" => Some("no".to_string()),
+            _ => None,
+        })
 }
 
 #[derive(Debug, Clone)]
@@ -392,10 +446,14 @@ pub async fn scan_gdrive_library(
         let mut subtitle_files: Vec<(String, String, String)> = Vec::new();
         let mut image_files: Vec<(String, String)> = Vec::new();
         let mut nfo_files: Vec<(String, String)> = Vec::new();
+        let mut sub_folder_ids: Vec<String> = Vec::new();
 
         for file in children {
             if file.mime_type == GDRIVE_FOLDER_MIME {
-                if !is_ignored_folder(&file.name) {
+                let lower_name = file.name.trim().to_lowercase();
+                if lower_name == "subs" || lower_name == "subtitles" || lower_name == "subtitle" {
+                    sub_folder_ids.push(file.id.clone());
+                } else if !is_ignored_folder(&file.name) {
                     let next_dir = rel_dir.join(&file.name);
                     queue.push_back((file.id, next_dir, depth + 1));
                 }
@@ -412,6 +470,20 @@ pub async fn scan_gdrive_library(
                 classify_drive_file(&file.name, &file.mime_type, library_kind)
             {
                 media_files.push((file, kind, container));
+            }
+        }
+
+        // Also pull sidecar `.srt`/`.vtt` files from child `Subs/` or `Subtitles/` folders.
+        if !media_files.is_empty() && !sub_folder_ids.is_empty() {
+            for sf_id in sub_folder_ids {
+                if let Ok(sub_children) = gdrive.list_children(&sf_id).await {
+                    for sf in sub_children {
+                        if let Some(sub_ext) = is_subtitle_file(&sf.name) {
+                            let clean = clean_drive_stem(&sf.name);
+                            subtitle_files.push((sf.id, clean, sub_ext));
+                        }
+                    }
+                }
             }
         }
 
@@ -433,6 +505,10 @@ pub async fn scan_gdrive_library(
 
         let parent_meta = rel_dir.parent().and_then(|p| folder_metas.get(p));
         let cur_meta = folder_metas.get(&rel_dir);
+        let video_count_in_folder = media_files
+            .iter()
+            .filter(|(_, k, _)| *k == MediaKind::Video)
+            .count();
 
         for (file, kind, container) in media_files {
             scanned_files += 1;
@@ -451,6 +527,7 @@ pub async fn scan_gdrive_library(
             };
 
             let is_ep = parsed_ep.is_some();
+            let is_sole_movie_in_folder = !is_ep && depth > 0 && video_count_in_folder == 1;
             let sidecar_poster_id = match_sidecar_image(&clean_stem, &image_files, is_ep);
             let clean_stem_lower = clean_stem.to_lowercase();
             let sidecar_nfo_id = nfo_files
@@ -466,7 +543,12 @@ pub async fn scan_gdrive_library(
                 })
                 .map(|(id, _)| id.clone());
 
-            let matched_subs = match_sidecar_subtitles(&clean_stem, &subtitle_files);
+            let matched_subs = match_sidecar_subtitles_smart(
+                &clean_stem,
+                &subtitle_files,
+                is_sole_movie_in_folder,
+                parsed_ep.as_ref(),
+            );
 
             let (clean_title, dedup_key) = if let Some(ep) = &parsed_ep {
                 let display = match &ep.episode_title {
@@ -927,8 +1009,8 @@ pub async fn scan_gdrive_library(
                 .await?;
         }
 
-        // Re-index matched sidecar subtitles from the same Google Drive folder.
-        sqlx::query("DELETE FROM subtitles WHERE item_id = ?")
+        // Re-index matched sidecar subtitles from Google Drive while preserving user-uploaded subtitles.
+        sqlx::query("DELETE FROM subtitles WHERE item_id = ? AND file_path LIKE 'gdrive://%'")
             .bind(&item_id)
             .execute(pool)
             .await?;
@@ -1119,5 +1201,21 @@ mod tests {
             extract_nfo_tag(nfo, "plot").as_deref(),
             Some("Empat sekawan mengelola rumah hantu.")
         );
+
+        // Dedicated movie folder: mismatched subtitle filename (e.g. Indonesian.srt) still matches sole movie
+        let movie_stem = clean_drive_stem("Agak.Laen.2024.1080p.WEB-DL.H264.mkv");
+        let loose_subs = vec![
+            ("sub-id".into(), clean_drive_stem("Indonesian.srt"), "srt".into()),
+            ("sub-en".into(), clean_drive_stem("Agak Laen (2024) English.srt"), "srt".into()),
+        ];
+        let matched_sole = super::match_sidecar_subtitles_smart(&movie_stem, &loose_subs, true, None);
+        assert_eq!(matched_sole.len(), 2);
+        assert_eq!(matched_sole[0].1, "id");
+        assert_eq!(matched_sole[1].1, "en");
+
+        // Multi-movie root folder: normalized movie title key still matches despite different release tags
+        let matched_norm = super::match_sidecar_subtitles_smart(&movie_stem, &loose_subs, false, None);
+        assert_eq!(matched_norm.len(), 1);
+        assert_eq!(matched_norm[0].0, "sub-en");
     }
 }

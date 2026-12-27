@@ -4,7 +4,10 @@ use axum::{
     extract::{Path, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
+    Json,
 };
+use jellyrust_core::SubtitleTrackDto;
+use serde::Deserialize;
 
 use crate::{
     auth::AuthUser,
@@ -221,4 +224,172 @@ pub async fn subtitle_vtt(
         vtt,
     )
         .into_response())
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UploadSubtitleRequest {
+    pub filename: String,
+    pub content: String,
+    #[serde(default)]
+    pub language: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+/// Uploads an external `.srt` / `.vtt` subtitle file to the STB server so it immediately
+/// syncs across macOS, Android, WebUI, and Windows clients (survives Google Drive re-scans).
+pub async fn upload_item_subtitle(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(item_id): Path<String>,
+    Json(req): Json<UploadSubtitleRequest>,
+) -> AppResult<Json<SubtitleTrackDto>> {
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM media_items WHERE id = ?")
+        .bind(&item_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Media item not found".into()));
+    }
+
+    let trimmed = req.content.trim();
+    if trimmed.is_empty() {
+        return Err(AppError::BadRequest("Subtitle file content is empty".into()));
+    }
+    if req.content.len() > 2 * 1024 * 1024 {
+        return Err(AppError::BadRequest(
+            "Subtitle file exceeds 2 MiB maximum size".into(),
+        ));
+    }
+
+    let filename = req.filename.trim();
+    let raw_ext = std::path::Path::new(filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| "srt".to_string());
+    let format = match raw_ext.as_str() {
+        "vtt" => "vtt".to_string(),
+        _ => "srt".to_string(),
+    };
+
+    let detected_lang = req
+        .language
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(|| detect_uploaded_sub_lang(filename));
+
+    let clean_title = req
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            let base = std::path::Path::new(filename)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Subtitle");
+            format!("Upload · {base}")
+        });
+
+    let subs_dir = state.config.artwork_dir.join("uploaded_subtitles");
+    tokio::fs::create_dir_all(&subs_dir).await?;
+
+    // Replace existing uploaded track with identical title on the same item to avoid duplicates.
+    let old_rows = sqlx::query_as::<_, (String, Option<String>)>(
+        "SELECT id, file_path FROM subtitles WHERE item_id = ? AND title = ? AND file_path LIKE '%uploaded_subtitles%'",
+    )
+    .bind(&item_id)
+    .bind(&clean_title)
+    .fetch_all(&state.pool)
+    .await?;
+    for (old_id, old_path) in old_rows {
+        let _ = sqlx::query("DELETE FROM subtitles WHERE id = ?")
+            .bind(&old_id)
+            .execute(&state.pool)
+            .await;
+        if let Some(p) = old_path {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+    }
+
+    let sub_id = uuid::Uuid::new_v4().to_string();
+    let dest_path = subs_dir.join(format!("{item_id}_{sub_id}.{format}"));
+    tokio::fs::write(&dest_path, req.content.as_bytes()).await?;
+    let dest_str = dest_path.to_string_lossy().to_string();
+
+    sqlx::query(
+        r#"
+        INSERT INTO subtitles (id, item_id, language, title, format, file_path, stream_index, is_external)
+        VALUES (?, ?, ?, ?, ?, ?, NULL, 1)
+        "#,
+    )
+    .bind(&sub_id)
+    .bind(&item_id)
+    .bind(&detected_lang)
+    .bind(&clean_title)
+    .bind(&format)
+    .bind(&dest_str)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(SubtitleTrackDto {
+        id: sub_id,
+        item_id,
+        language: detected_lang,
+        title: clean_title,
+        format,
+        is_external: true,
+        stream_index: None,
+    }))
+}
+
+pub async fn delete_item_subtitle(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path((item_id, sub_id)): Path<(String, String)>,
+) -> AppResult<Json<serde_json::Value>> {
+    let row = sqlx::query_as::<_, (Option<String>,)>(
+        "SELECT file_path FROM subtitles WHERE id = ? AND item_id = ?",
+    )
+    .bind(&sub_id)
+    .bind(&item_id)
+    .fetch_optional(&state.pool)
+    .await?;
+
+    let Some((file_path,)) = row else {
+        return Err(AppError::NotFound("Subtitle track not found".into()));
+    };
+
+    sqlx::query("DELETE FROM subtitles WHERE id = ? AND item_id = ?")
+        .bind(&sub_id)
+        .bind(&item_id)
+        .execute(&state.pool)
+        .await?;
+
+    if let Some(p) = file_path {
+        if p.contains("uploaded_subtitles") {
+            let _ = tokio::fs::remove_file(p).await;
+        }
+    }
+
+    Ok(Json(serde_json::json!({ "deleted": true, "id": sub_id })))
+}
+
+fn detect_uploaded_sub_lang(filename: &str) -> String {
+    filename
+        .split(|c: char| !c.is_alphanumeric())
+        .find_map(|tok| match tok.to_lowercase().as_str() {
+            "id" | "ind" | "indo" | "indonesian" | "bahasa" => Some("id".to_string()),
+            "en" | "eng" | "english" => Some("en".to_string()),
+            "ms" | "may" | "malay" => Some("ms".to_string()),
+            "jp" | "jpn" | "japanese" => Some("jp".to_string()),
+            "ko" | "kor" | "korean" => Some("ko".to_string()),
+            "zh" | "chi" | "chinese" => Some("zh".to_string()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "id".to_string())
 }

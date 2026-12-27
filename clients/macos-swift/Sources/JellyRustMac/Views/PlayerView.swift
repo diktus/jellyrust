@@ -743,7 +743,7 @@ struct PlayerView: View {
     private func openLocalSubtitlePicker() {
         let panel = NSOpenPanel()
         panel.title = "Pilih File Subtitle (.srt, .vtt, .ass)"
-        panel.prompt = "Muat Subtitle"
+        panel.prompt = "Muat & Sinkronkan"
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
@@ -755,7 +755,7 @@ struct PlayerView: View {
         }
 
         if panel.runModal() == .OK, let url = panel.url {
-            engine.addLocalSubtitle(fileURL: url)
+            loadAndUploadLocalSubtitle(fileURL: url)
         }
     }
 
@@ -775,12 +775,58 @@ struct PlayerView: View {
                     guard let fileURL = resolvedURL,
                           supportedExts.contains(fileURL.pathExtension.lowercased()) else { return }
                     Task { @MainActor in
-                        engine.addLocalSubtitle(fileURL: fileURL)
+                        loadAndUploadLocalSubtitle(fileURL: fileURL)
                     }
                 }
             }
         }
         return handled
+    }
+
+    /// Loads subtitle immediately in libmpv and syncs .srt/.vtt to the JellyRust server
+    /// so Android, WebUI, and future macOS sessions automatically receive the same subtitle.
+    private func loadAndUploadLocalSubtitle(fileURL: URL) {
+        engine.addLocalSubtitle(fileURL: fileURL)
+
+        let ext = fileURL.pathExtension.lowercased()
+        guard ext == "srt" || ext == "vtt", let client = state.client else { return }
+
+        let filename = fileURL.lastPathComponent
+        let itemId = item.id
+
+        Task {
+            guard let rawData = try? Data(contentsOf: fileURL), !rawData.isEmpty else { return }
+            let text = decodeSubtitleData(rawData)
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+
+            do {
+                let uploaded = try await client.uploadSubtitle(
+                    itemId: itemId,
+                    filename: filename,
+                    content: text
+                )
+                await MainActor.run {
+                    engine.showToast("Tersinkron ke server (Android/Web): \(uploaded.title)")
+                }
+            } catch {
+                print("[SubtitleUpload] Gagal upload \(filename): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    private func decodeSubtitleData(_ data: Data) -> String {
+        let encodings: [String.Encoding] = [
+            .utf8,
+            .utf16,
+            .windowsCP1252,
+            .isoLatin1,
+        ]
+        for encoding in encodings {
+            if let decoded = String(data: data, encoding: encoding) {
+                return decoded.replacingOccurrences(of: "\u{FEFF}", with: "")
+            }
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private func toggleFullscreen() {

@@ -164,5 +164,13 @@ data class ScanReportDto(
     @SerialName("artwork_fetched") val artworkFetched: Int = 0,
 )
 
+@Serializable
+data class UploadSubtitleRequest(
+    val filename: String,
+    val content: String,
+    val language: String? = null,
+    val title: String? = null,
+)
+
 enum class StreamMode { DIRECT, HLS }
 

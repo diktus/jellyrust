@@ -1136,7 +1136,7 @@ final class MPVEngine {
         }
     }
 
-    private func showToast(_ message: String) {
+    func showToast(_ message: String) {
         Task { @MainActor [weak self] in
             self?.statusToast = message
             try? await Task.sleep(for: .seconds(2.4))

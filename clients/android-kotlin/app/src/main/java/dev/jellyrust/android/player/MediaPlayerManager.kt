@@ -5,14 +5,26 @@ import android.net.Uri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackGroup
+import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.ExoPlayer
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.StreamMode
 import dev.jellyrust.android.data.repository.JellyRustRepository
+import java.util.Locale
+
+data class PlayerTrackOption(
+    val id: String,
+    val group: TrackGroup,
+    val trackIndex: Int,
+    val label: String,
+    val detail: String,
+    val isSelected: Boolean,
+)
 
 /**
  * Wraps AndroidX Media3 ExoPlayer to play Direct Play (HTTP 206 Range) and FFmpeg HLS streams
- * with automatic WebVTT sidecar/embedded subtitles and resume-position seeking.
+ * with automatic WebVTT sidecar/embedded subtitles, interactive track switching, and resume seeking.
  */
 class MediaPlayerManager(
     context: Context,
@@ -20,18 +32,33 @@ class MediaPlayerManager(
 ) {
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
 
-    fun loadItem(item: MediaItemDto, mode: StreamMode, startPositionSecs: Double = item.playbackPositionSecs) {
+    fun loadItem(
+        item: MediaItemDto,
+        mode: StreamMode,
+        startPositionSecs: Double = item.playbackPositionSecs,
+        preferredSubtitleId: String? = null,
+    ) {
         val streamUrl = repository.buildStreamUrl(item.id, mode)
 
-        val subtitleConfigs = item.subtitles.map { sub ->
-            MediaItem.SubtitleConfiguration.Builder(
+        val defaultSubIndex = when {
+            preferredSubtitleId != null -> item.subtitles.indexOfFirst { it.id == preferredSubtitleId }
+            else -> item.subtitles.indexOfFirst {
+                it.language.equals("id", ignoreCase = true) || it.language.equals("ind", ignoreCase = true)
+            }.takeIf { it >= 0 } ?: 0
+        }
+
+        val subtitleConfigs = item.subtitles.mapIndexed { idx, sub ->
+            val builder = MediaItem.SubtitleConfiguration.Builder(
                 Uri.parse(repository.buildSubtitleUrl(item.id, sub.id))
             )
+                .setId(sub.id)
                 .setMimeType(MimeTypes.TEXT_VTT)
-                .setLanguage(sub.language)
-                .setLabel(sub.title)
-                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                .build()
+                .setLanguage(sub.language.ifBlank { "und" })
+                .setLabel(sub.title.ifBlank { sub.language.uppercase(Locale.ROOT) })
+            if (idx == defaultSubIndex) {
+                builder.setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            }
+            builder.build()
         }
 
         val mediaItemBuilder = MediaItem.Builder()
@@ -42,12 +69,142 @@ class MediaPlayerManager(
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
+        // Ensure text tracks are enabled when reloading with a newly uploaded subtitle
+        if (preferredSubtitleId != null) {
+            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                .buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .build()
+        }
+
         exoPlayer.setMediaItem(mediaItemBuilder.build())
         exoPlayer.prepare()
         if (startPositionSecs > 1.0) {
             exoPlayer.seekTo((startPositionSecs * 1000).toLong())
         }
         exoPlayer.playWhenReady = true
+    }
+
+    fun isSubtitleDisabled(): Boolean =
+        exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
+
+    fun listSubtitleTracks(): List<PlayerTrackOption> {
+        val disabled = isSubtitleDisabled()
+        val results = mutableListOf<PlayerTrackOption>()
+        var idxCounter = 1
+        for ((gIdx, group) in exoPlayer.currentTracks.groups.withIndex()) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (tIdx in 0 until group.length) {
+                val fmt = group.getTrackFormat(tIdx)
+                val rawLabel = fmt.label?.trim().orEmpty()
+                val rawLang = fmt.language?.trim().orEmpty()
+                val langDisplay = if (rawLang.isNotEmpty() && !rawLang.equals("und", ignoreCase = true)) {
+                    Locale.forLanguageTag(rawLang).displayLanguage.ifBlank { rawLang.uppercase(Locale.ROOT) }
+                } else {
+                    ""
+                }
+                val title = when {
+                    rawLabel.isNotEmpty() -> rawLabel
+                    langDisplay.isNotEmpty() -> langDisplay
+                    else -> "Subtitle #$idxCounter"
+                }
+                val mimeTag = when (fmt.sampleMimeType) {
+                    MimeTypes.TEXT_VTT -> "WebVTT / Server"
+                    MimeTypes.APPLICATION_SUBRIP -> "SRT · Embedded"
+                    MimeTypes.TEXT_SSA -> "ASS/SSA · Embedded"
+                    MimeTypes.APPLICATION_PGS -> "PGS · Embedded"
+                    MimeTypes.APPLICATION_DVBSUBS -> "DVB · Embedded"
+                    else -> fmt.sampleMimeType?.substringAfter("/")?.uppercase(Locale.ROOT) ?: "Subtitle"
+                }
+                val detail = listOf(langDisplay, mimeTag)
+                    .filter { it.isNotEmpty() && !title.contains(it, ignoreCase = true) }
+                    .joinToString(" · ")
+                    .ifEmpty { mimeTag }
+
+                results.add(
+                    PlayerTrackOption(
+                        id = "text-$gIdx-$tIdx-${fmt.id.orEmpty()}",
+                        group = group.mediaTrackGroup,
+                        trackIndex = tIdx,
+                        label = title,
+                        detail = detail,
+                        isSelected = !disabled && group.isTrackSelected(tIdx),
+                    )
+                )
+                idxCounter++
+            }
+        }
+        return results
+    }
+
+    fun listAudioTracks(): List<PlayerTrackOption> {
+        val results = mutableListOf<PlayerTrackOption>()
+        var idxCounter = 1
+        for ((gIdx, group) in exoPlayer.currentTracks.groups.withIndex()) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (tIdx in 0 until group.length) {
+                val fmt = group.getTrackFormat(tIdx)
+                val rawLabel = fmt.label?.trim().orEmpty()
+                val rawLang = fmt.language?.trim().orEmpty()
+                val langDisplay = if (rawLang.isNotEmpty() && !rawLang.equals("und", ignoreCase = true)) {
+                    Locale.forLanguageTag(rawLang).displayLanguage.ifBlank { rawLang.uppercase(Locale.ROOT) }
+                } else {
+                    ""
+                }
+                val ch = when (fmt.channelCount) {
+                    8 -> "7.1"
+                    6 -> "5.1"
+                    2 -> "2.0"
+                    1 -> "1.0"
+                    else -> ""
+                }
+                val codec = fmt.sampleMimeType?.substringAfter("/")?.uppercase(Locale.ROOT).orEmpty()
+                val title = when {
+                    rawLabel.isNotEmpty() -> rawLabel
+                    langDisplay.isNotEmpty() -> langDisplay
+                    else -> "Audio #$idxCounter"
+                }
+                val detail = listOf(langDisplay, codec, ch)
+                    .filter { it.isNotEmpty() && !title.contains(it, ignoreCase = true) }
+                    .joinToString(" · ")
+
+                results.add(
+                    PlayerTrackOption(
+                        id = "audio-$gIdx-$tIdx-${fmt.id.orEmpty()}",
+                        group = group.mediaTrackGroup,
+                        trackIndex = tIdx,
+                        label = title,
+                        detail = detail.ifEmpty { "Audio" },
+                        isSelected = group.isTrackSelected(tIdx),
+                    )
+                )
+                idxCounter++
+            }
+        }
+        return results
+    }
+
+    fun selectSubtitleTrack(option: PlayerTrackOption?) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (option == null) {
+            builder
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        } else {
+            builder
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .setOverrideForType(TrackSelectionOverride(option.group, listOf(option.trackIndex)))
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+
+    fun selectAudioTrack(option: PlayerTrackOption) {
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setOverrideForType(TrackSelectionOverride(option.group, listOf(option.trackIndex)))
+            .build()
     }
 
     fun currentPositionSeconds(): Double = exoPlayer.currentPosition / 1000.0

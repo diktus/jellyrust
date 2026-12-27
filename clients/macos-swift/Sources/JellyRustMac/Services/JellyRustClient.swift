@@ -189,6 +189,25 @@ actor JellyRustClient {
         return URL(string: "\(baseURL)/Videos/\(itemId)/Subtitles/\(subtitleId)/Stream.vtt?api_key=\(tok)")
     }
 
+    func uploadSubtitle(
+        itemId: String,
+        filename: String,
+        content: String,
+        language: String? = nil,
+        title: String? = nil
+    ) async throws -> SubtitleTrackDto {
+        let payload = try JSONEncoder().encode(
+            UploadSubtitleRequest(
+                filename: filename,
+                content: content,
+                language: language,
+                title: title
+            )
+        )
+        let req = try makeRequest(path: "/Items/\(itemId)/Subtitles", method: "POST", body: payload)
+        return try await send(req)
+    }
+
     func posterURL(relativePath: String?) -> URL? {
         guard let relativePath, !relativePath.isEmpty else { return nil }
         let tok = token ?? ""

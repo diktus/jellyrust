@@ -13,6 +13,8 @@ import dev.jellyrust.android.data.model.ScanReportDto
 import dev.jellyrust.android.data.model.SeasonDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
 import dev.jellyrust.android.data.model.SeriesListResponse
+import dev.jellyrust.android.data.model.SubtitleTrackDto
+import dev.jellyrust.android.data.model.UploadSubtitleRequest
 import dev.jellyrust.android.data.model.UserDto
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -68,6 +70,12 @@ interface JellyRustApi {
 
     @POST("Shows/{id}/Images/Refresh")
     suspend fun refreshShowArtwork(@Path("id") seriesId: String): ArtworkRefreshResult
+
+    @POST("Items/{id}/Subtitles")
+    suspend fun uploadSubtitle(
+        @Path("id") itemId: String,
+        @Body request: UploadSubtitleRequest,
+    ): SubtitleTrackDto
 
     @POST("Sessions/Playing/Progress")
     suspend fun reportProgress(@Body request: PlaybackProgressRequest): PlaybackProgressDto

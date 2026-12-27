@@ -252,6 +252,13 @@ struct PlaybackProgressRequest: Codable, Sendable {
     }
 }
 
+struct UploadSubtitleRequest: Codable, Sendable {
+    let filename: String
+    let content: String
+    let language: String?
+    let title: String?
+}
+
 struct PlaybackRequest: Identifiable, Sendable {
     let id = UUID()
     let item: MediaItemDto
