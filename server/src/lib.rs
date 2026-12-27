@@ -6,6 +6,7 @@ pub mod gdrive;
 pub mod media;
 pub mod routes;
 pub mod scanner;
+pub mod scheduler;
 pub mod state;
 
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use crate::{
     error::AppResult,
     gdrive::GoogleDriveService,
     media::{artwork::PublicArtworkFetcher, check_binary_available},
+    scheduler::ScanScheduler,
     state::AppState,
 };
 
@@ -51,6 +53,14 @@ pub async fn build_app(config: ServerConfig) -> AppResult<(Router, AppState)> {
     ));
 
     let gdrive = Arc::new(GoogleDriveService::init(pool.clone()).await?);
+    let scheduler = Arc::new(
+        ScanScheduler::init(
+            pool.clone(),
+            config.auto_scan_enabled,
+            config.auto_scan_interval_secs,
+        )
+        .await?,
+    );
     let stream_semaphore = Arc::new(Semaphore::new(config.max_concurrent_streams));
 
     let state = AppState {
@@ -61,6 +71,7 @@ pub async fn build_app(config: ServerConfig) -> AppResult<(Router, AppState)> {
         transcode,
         artwork,
         gdrive,
+        scheduler,
         stream_semaphore,
         ffmpeg_available,
         ffprobe_available,

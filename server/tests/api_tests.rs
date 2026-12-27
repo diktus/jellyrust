@@ -52,6 +52,8 @@ async fn end_to_end_auth_scan_range_stream_subtitle_and_progress() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
 
     let (app, _) = build_app(config).await.unwrap();
@@ -335,6 +337,8 @@ async fn scans_tv_series_seasons_and_ordered_episodes() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
     let (app, _) = build_app(config).await.unwrap();
 
@@ -490,6 +494,8 @@ async fn google_drive_config_and_library_uri_normalization() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
     let (app, _) = build_app(config).await.unwrap();
 
@@ -629,6 +635,8 @@ async fn webui_player_and_admin_routes() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
     let (app, _) = build_app(config).await.unwrap();
 
@@ -735,6 +743,8 @@ async fn delete_library_and_relink_same_folder() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
     let (app, _) = build_app(config).await.unwrap();
 
@@ -904,6 +914,8 @@ async fn tmdb_config_identify_manual_edit_and_nfo_download() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
     let (app, _) = build_app(config).await.unwrap();
 
@@ -1139,6 +1151,8 @@ async fn admin_manage_users_crud_and_guards() {
         stream_chunk_bytes: 32 * 1024,
         ffmpeg_bin: "ffmpeg".into(),
         ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
     };
     let (app, _) = build_app(config).await.unwrap();
 

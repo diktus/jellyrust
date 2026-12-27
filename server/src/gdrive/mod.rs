@@ -150,6 +150,38 @@ struct DriveFilesListResponse {
     files: Vec<DriveFile>,
 }
 
+#[derive(Debug, Deserialize)]
+struct DriveStartPageTokenResponse {
+    #[serde(rename = "startPageToken")]
+    start_page_token: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct DriveChangesListResponse {
+    #[serde(rename = "nextPageToken")]
+    next_page_token: Option<String>,
+    #[serde(rename = "newStartPageToken")]
+    new_start_page_token: Option<String>,
+    #[serde(default)]
+    changes: Vec<DriveChangeItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DriveChangeItem {
+    #[serde(default)]
+    removed: bool,
+    file: Option<DriveChangeFile>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DriveChangeFile {
+    name: Option<String>,
+    #[serde(rename = "mimeType")]
+    mime_type: Option<String>,
+    #[serde(default)]
+    trashed: bool,
+}
+
 #[derive(Debug, Serialize)]
 struct ServiceAccountClaims<'a> {
     iss: &'a str,
@@ -680,6 +712,133 @@ impl GoogleDriveService {
 
         Ok((bytes.to_vec(), content_type))
     }
+
+    pub async fn is_configured(&self) -> bool {
+        self.creds.lock().await.is_some()
+    }
+
+    /// Fetches the current Google Drive Changes API startPageToken (1 tiny GET call).
+    pub async fn get_changes_start_page_token(&self) -> AppResult<String> {
+        let token = self.get_access_token().await?;
+        let url = "https://www.googleapis.com/drive/v3/changes/startPageToken?supportsAllDrives=true";
+        let resp = self
+            .http
+            .get(url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::ServiceUnavailable(format!(
+                    "Google Drive startPageToken request failed: {e}"
+                ))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(AppError::ServiceUnavailable(format!(
+                "Google Drive startPageToken failed ({status}): {body}"
+            )));
+        }
+
+        let data: DriveStartPageTokenResponse = resp.json().await.map_err(|e| {
+            AppError::Internal(format!("Invalid Google Drive startPageToken JSON: {e}"))
+        })?;
+        Ok(data.start_page_token)
+    }
+
+    /// Checks Google Drive changes since `page_token` (up to 10 pages per tick).
+    /// Returns `(has_relevant_media_or_folder_changes, next_start_page_token)`.
+    pub async fn check_changes_since(&self, page_token: &str) -> AppResult<(bool, String)> {
+        let token = self.get_access_token().await?;
+        let mut cursor = page_token.to_string();
+        let mut has_relevant = false;
+        let mut new_start: Option<String> = None;
+
+        for _ in 0..10 {
+            let encoded_tok = url_encode_component(&cursor);
+            let url = format!(
+                "https://www.googleapis.com/drive/v3/changes?pageToken={encoded_tok}&includeItemsFromAllDrives=true&supportsAllDrives=true&pageSize=100&fields=nextPageToken,newStartPageToken,changes(removed,file(name,mimeType,trashed))"
+            );
+            let resp = self
+                .http
+                .get(&url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|e| {
+                    AppError::ServiceUnavailable(format!("Google Drive changes check failed: {e}"))
+                })?;
+
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let body = resp.text().await.unwrap_or_default();
+                return Err(AppError::ServiceUnavailable(format!(
+                    "Google Drive changes.list failed ({status}): {body}"
+                )));
+            }
+
+            let page: DriveChangesListResponse = resp.json().await.map_err(|e| {
+                AppError::Internal(format!("Invalid Google Drive changes JSON: {e}"))
+            })?;
+
+            if !has_relevant {
+                for ch in &page.changes {
+                    if is_relevant_drive_change(ch) {
+                        has_relevant = true;
+                        break;
+                    }
+                }
+            }
+
+            if let Some(tok) = page.new_start_page_token {
+                new_start = Some(tok);
+                break;
+            }
+            if let Some(next) = page.next_page_token {
+                cursor = next;
+            } else {
+                break;
+            }
+        }
+
+        let final_token = new_start.unwrap_or(cursor);
+        Ok((has_relevant, final_token))
+    }
+}
+
+fn is_relevant_drive_change(ch: &DriveChangeItem) -> bool {
+    if ch.removed {
+        return true;
+    }
+    let Some(file) = &ch.file else {
+        return true;
+    };
+    if file.trashed {
+        return true;
+    }
+    if let Some(mime) = file.mime_type.as_deref() {
+        if mime == GDRIVE_FOLDER_MIME
+            || mime.starts_with("video/")
+            || mime.starts_with("audio/")
+            || mime.starts_with("image/")
+        {
+            return true;
+        }
+    }
+    if let Some(name) = file.name.as_deref() {
+        let lower = name.to_lowercase();
+        for ext in [
+            ".mkv", ".mp4", ".m4v", ".webm", ".mov", ".avi", ".ts", ".m2ts", ".wmv", ".flv",
+            ".mpg", ".mpeg", ".srt", ".vtt", ".ass", ".ssa", ".sub", ".nfo", ".jpg", ".jpeg",
+            ".png", ".webp",
+        ] {
+            if lower.ends_with(ext) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn url_encode_component(input: &str) -> String {

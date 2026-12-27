@@ -7,6 +7,7 @@ use crate::{
     config::ServerConfig,
     gdrive::GoogleDriveService,
     media::artwork::PublicArtworkFetcher,
+    scheduler::ScanScheduler,
 };
 
 #[cfg(feature = "transcoding")]
@@ -21,6 +22,7 @@ pub struct AppState {
     pub transcode: Arc<TranscodeManager>,
     pub artwork: Arc<PublicArtworkFetcher>,
     pub gdrive: Arc<GoogleDriveService>,
+    pub scheduler: Arc<ScanScheduler>,
     pub stream_semaphore: Arc<Semaphore>,
     pub ffmpeg_available: bool,
     pub ffprobe_available: bool,

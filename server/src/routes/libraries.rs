@@ -128,6 +128,9 @@ pub async fn scan_library_route(
     };
     let lib_kind = LibraryKind::from_str_lossy(&kind_str);
 
+    let scan_lock = state.scheduler.scan_lock();
+    let _guard = scan_lock.lock().await;
+
     let report = if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
         gdrive::scanner::scan_gdrive_library(
             &state.pool,
@@ -150,6 +153,58 @@ pub async fn scan_library_route(
     };
 
     Ok(Json(report))
+}
+
+#[derive(Debug, serde::Deserialize)]
+pub struct CheckNowQuery {
+    #[serde(default)]
+    pub force: bool,
+}
+
+pub async fn get_scheduler_status(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<crate::scheduler::SchedulerStatusDto>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "Only server administrators can view auto-scan scheduler status".into(),
+        ));
+    }
+    Ok(Json(state.scheduler.status().await))
+}
+
+pub async fn update_scheduler_config(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<crate::scheduler::UpdateSchedulerRequest>,
+) -> AppResult<Json<crate::scheduler::SchedulerStatusDto>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "Only server administrators can configure auto-scan scheduler".into(),
+        ));
+    }
+    let status = state
+        .scheduler
+        .update_config(req.enabled, req.interval_secs)
+        .await?;
+    Ok(Json(status))
+}
+
+pub async fn trigger_scheduler_check(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    axum::extract::Query(query): axum::extract::Query<CheckNowQuery>,
+) -> AppResult<Json<crate::scheduler::SchedulerStatusDto>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden(
+            "Only server administrators can trigger scheduler checks".into(),
+        ));
+    }
+    let status = state
+        .scheduler
+        .check_and_scan_once(&state, query.force)
+        .await?;
+    Ok(Json(status))
 }
 
 pub async fn delete_library(

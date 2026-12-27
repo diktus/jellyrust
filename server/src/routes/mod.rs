@@ -85,13 +85,21 @@ pub fn build_router(state: AppState) -> Router {
             "/Shows/:id/Metadata/Nfo",
             get(metadata::download_series_nfo),
         )
-        // Libraries & Media Scanning (Local + Native Google Drive)
+        // Libraries, Media Scanning & Auto-Scan Scheduler (Local + Native Google Drive)
         .route(
             "/Libraries",
             get(libraries::list_libraries).post(libraries::create_library),
         )
         .route("/Libraries/:id", delete(libraries::delete_library))
         .route("/Libraries/:id/Scan", post(libraries::scan_library_route))
+        .route(
+            "/System/Scheduler",
+            get(libraries::get_scheduler_status).put(libraries::update_scheduler_config),
+        )
+        .route(
+            "/System/Scheduler/CheckNow",
+            post(libraries::trigger_scheduler_check),
+        )
         // Media Items & Resume
         .route("/Items", get(items::list_items))
         .route("/Items/Resume", get(items::list_resume_items))

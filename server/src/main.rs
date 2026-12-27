@@ -28,6 +28,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let worker_threads = config.worker_threads;
         let db_conns = config.db_max_connections;
         let (app, state) = build_app(config).await?;
+        let sched_status = state.scheduler.status().await;
+        jellyrust_server::scheduler::ScanScheduler::spawn_background_loop(state.clone());
 
         tracing::info!(
             server_id = %state.server_id,
@@ -36,6 +38,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             worker_threads,
             db_conns,
             ffprobe = state.ffprobe_available,
+            auto_scan_enabled = sched_status.enabled,
+            auto_scan_interval_secs = sched_status.interval_secs,
             "Starting JellyRust Media Server (Armbian 1GB RAM Direct-Play optimized)"
         );
 

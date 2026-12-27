@@ -19,6 +19,8 @@ pub struct ServerConfig {
     pub stream_chunk_bytes: usize,
     pub ffmpeg_bin: String,
     pub ffprobe_bin: String,
+    pub auto_scan_enabled: bool,
+    pub auto_scan_interval_secs: u64,
 }
 
 impl ServerConfig {
@@ -75,6 +77,16 @@ impl ServerConfig {
         let ffmpeg_bin = std::env::var("JELLYRUST_FFMPEG").unwrap_or_else(|_| "ffmpeg".into());
         let ffprobe_bin = std::env::var("JELLYRUST_FFPROBE").unwrap_or_else(|_| "ffprobe".into());
 
+        // Auto-scan change detector is ON by default (checks Google Drive Changes API / local mtime every 5 min).
+        let auto_scan_enabled = std::env::var("JELLYRUST_AUTO_SCAN_ENABLED")
+            .map(|v| !matches!(v.to_lowercase().as_str(), "0" | "false" | "no" | "off"))
+            .unwrap_or(true);
+        let auto_scan_interval_secs = std::env::var("JELLYRUST_AUTO_SCAN_INTERVAL_SECS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|n| n.clamp(60, 86_400))
+            .unwrap_or(300);
+
         Self {
             bind_addr,
             server_name,
@@ -91,6 +103,8 @@ impl ServerConfig {
             stream_chunk_bytes,
             ffmpeg_bin,
             ffprobe_bin,
+            auto_scan_enabled,
+            auto_scan_interval_secs,
         }
     }
 }
