@@ -355,6 +355,7 @@ fun PlayerScreen(
 
         val listener = object : Player.Listener {
             override fun onTracksChanged(tracks: Tracks) {
+                manager.applySavedSubtitlePreferenceIfNeeded()
                 refreshLiveFormats()
             }
 
@@ -870,7 +871,12 @@ fun PlayerScreen(
                             manager.selectSubtitleTrack(null)
                             refreshTracksState()
                             showTrackMenu = false
-                            resizeBanner = "Subtitle: Mati"
+                            resizeBanner = "Subtitle: Mati (Disimpan)"
+                            scope.launch(Dispatchers.IO) {
+                                runCatching {
+                                    repository.setSubtitlePreference(currentItem.id, "off")
+                                }
+                            }
                         },
                     )
 
@@ -891,7 +897,14 @@ fun PlayerScreen(
                                     manager.selectSubtitleTrack(opt)
                                     refreshTracksState()
                                     showTrackMenu = false
-                                    resizeBanner = "Subtitle: ${opt.label}"
+                                    resizeBanner = "Default subtitle: ${opt.label}"
+                                    opt.preferenceKey?.let { key ->
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching {
+                                                repository.setSubtitlePreference(currentItem.id, key)
+                                            }
+                                        }
+                                    }
                                 },
                             )
                         }

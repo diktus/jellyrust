@@ -145,13 +145,17 @@ pub fn build_router(state: AppState) -> Router {
             "/Items/:id/Subtitles/:sub_id",
             delete(streaming::delete_item_subtitle),
         )
-        // Playback Progress Sync
+        // Playback Progress & Subtitle Preference Sync
         .route(
             "/Sessions/Playing/Progress",
             post(playback::report_progress),
         )
         .route("/Sessions/Playing/Stopped", post(playback::report_progress))
         .route("/Users/Items/:id/Progress", get(playback::get_progress))
+        .route(
+            "/Items/:id/SubtitlePreference",
+            post(playback::set_subtitle_preference),
+        )
         .layer(CorsLayer::permissive())
         .layer(TraceLayer::new_for_http())
         .with_state(state)

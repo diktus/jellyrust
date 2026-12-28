@@ -46,6 +46,7 @@ struct MediaRow {
     remote_poster_url: Option<String>,
     playback_position_secs: f64,
     played: i64,
+    preferred_subtitle: Option<String>,
 }
 
 const SELECT_MEDIA_COLUMNS: &str = r#"
@@ -54,7 +55,8 @@ const SELECT_MEDIA_COLUMNS: &str = r#"
            m.series_id, m.series_name, m.season_number, m.episode_number, m.episode_title,
            m.overview, m.poster_path, m.remote_poster_url,
            COALESCE(p.position_secs, 0.0) AS playback_position_secs,
-           COALESCE(p.played, 0) AS played
+           COALESCE(p.played, 0) AS played,
+           p.preferred_subtitle AS preferred_subtitle
     FROM media_items m
     LEFT JOIN playback_progress p ON p.item_id = m.id AND p.user_id = ?
 "#;
@@ -128,6 +130,7 @@ async fn map_media_row(pool: &SqlitePool, row: MediaRow) -> AppResult<MediaItemD
         overview: row.overview,
         has_poster,
         poster_url,
+        preferred_subtitle: row.preferred_subtitle,
     })
 }
 

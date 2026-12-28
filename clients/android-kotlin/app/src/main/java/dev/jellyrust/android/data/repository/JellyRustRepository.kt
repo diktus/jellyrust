@@ -143,6 +143,15 @@ class JellyRustRepository(context: Context) {
         ),
     )
 
+    suspend fun setSubtitlePreference(itemId: String, preferredSubtitle: String?) {
+        requireNotNull(api).setSubtitlePreference(
+            itemId,
+            dev.jellyrust.android.data.model.SubtitlePreferenceRequest(
+                preferredSubtitle = preferredSubtitle,
+            ),
+        )
+    }
+
     suspend fun reportProgress(itemId: String, positionSecs: Double, isPaused: Boolean, played: Boolean? = null) {
         requireNotNull(api).reportProgress(
             PlaybackProgressRequest(

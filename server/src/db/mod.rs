@@ -186,6 +186,7 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
             position_secs REAL NOT NULL DEFAULT 0,
             played INTEGER NOT NULL DEFAULT 0,
             last_played_at TEXT NOT NULL,
+            preferred_subtitle TEXT,
             PRIMARY KEY (user_id, item_id),
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
             FOREIGN KEY (item_id) REFERENCES media_items(id) ON DELETE CASCADE
@@ -194,6 +195,8 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
     )
     .execute(pool)
     .await?;
+
+    ensure_column(pool, "playback_progress", "preferred_subtitle", "TEXT").await?;
 
     Ok(())
 }

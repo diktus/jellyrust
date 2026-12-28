@@ -72,6 +72,7 @@ data class MediaItemDto(
     val overview: String? = null,
     @SerialName("has_poster") val hasPoster: Boolean = false,
     @SerialName("poster_url") val posterUrl: String? = null,
+    @SerialName("preferred_subtitle") val preferredSubtitle: String? = null,
 )
 
 @Serializable
@@ -170,6 +171,17 @@ data class UploadSubtitleRequest(
     val content: String,
     val language: String? = null,
     val title: String? = null,
+)
+
+@Serializable
+data class SubtitlePreferenceRequest(
+    @SerialName("preferred_subtitle") val preferredSubtitle: String? = null,
+)
+
+@Serializable
+data class SubtitlePreferenceResponse(
+    @SerialName("item_id") val itemId: String = "",
+    @SerialName("preferred_subtitle") val preferredSubtitle: String? = null,
 )
 
 enum class StreamMode { DIRECT, HLS }

@@ -212,6 +212,8 @@ pub struct MediaItemDto {
     pub has_poster: bool,
     #[serde(default)]
     pub poster_url: Option<String>,
+    #[serde(default)]
+    pub preferred_subtitle: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -40,6 +40,16 @@ struct MPVTrack: Identifiable, Hashable, Sendable {
         parts.append(isExternal ? "Eksternal" : "Embedded")
         return parts.joined(separator: " · ")
     }
+
+    /// Extracts server subtitle ID from `/Videos/<item_id>/Subtitles/<sub_id>/Stream.vtt?...`
+    var serverSubtitleId: String? {
+        guard isExternal, let ext = externalFilename else { return nil }
+        guard let markerRange = ext.range(of: "/Subtitles/") else { return nil }
+        let after = ext[markerRange.upperBound...]
+        guard let slashIdx = after.firstIndex(of: "/") else { return nil }
+        let subId = String(after[..<slashIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
+        return subId.isEmpty ? nil : subId
+    }
 }
 
 private struct RawMPVTrack: Decodable {
@@ -73,6 +83,7 @@ struct MPVCodecStats: Sendable {
 }
 
 struct ServerSubtitleSpec: Sendable {
+    let id: String
     let url: String
     let title: String
     let language: String
@@ -83,6 +94,7 @@ private struct PendingLoadRequest {
     let headers: [String: String]
     let startPosition: Double
     let serverSubtitles: [ServerSubtitleSpec]
+    let preferredSubtitle: String?
 }
 
 private func mpvGetProcAddress(
@@ -378,6 +390,8 @@ final class MPVEngine {
     private var pendingLoad: PendingLoadRequest? = nil
     private var pendingServerSubtitles: [ServerSubtitleSpec] = []
     private var serverSubtitlesAttached = false
+    private var pendingPreferredSubtitle: String? = nil
+    private var preferredSubtitleApplied = false
 
     var isShuttingDownFlag: Bool {
         renderLock.lock()
@@ -681,13 +695,15 @@ final class MPVEngine {
         url: URL,
         headers: [String: String],
         startPosition: Double,
-        serverSubtitles: [ServerSubtitleSpec]
+        serverSubtitles: [ServerSubtitleSpec],
+        preferredSubtitle: String? = nil
     ) {
         let req = PendingLoadRequest(
             url: url,
             headers: headers,
             startPosition: startPosition,
-            serverSubtitles: serverSubtitles
+            serverSubtitles: serverSubtitles,
+            preferredSubtitle: preferredSubtitle
         )
 
         Task { @MainActor in
@@ -736,6 +752,8 @@ final class MPVEngine {
 
             self.pendingServerSubtitles = req.serverSubtitles
             self.serverSubtitlesAttached = false
+            self.pendingPreferredSubtitle = req.preferredSubtitle
+            self.preferredSubtitleApplied = false
 
             if req.startPosition > 1.0 {
                 mpv_set_property_string(handle, "start", String(format: "%.2f", req.startPosition))
@@ -797,7 +815,25 @@ final class MPVEngine {
         }
     }
 
+    /// Computes a server-portable preference key (`ext:<sub_id>`, `emb:<ordinal>`, or `off`) for a track.
+    func preferenceKey(for track: MPVTrack?) -> String? {
+        guard let track else { return "off" }
+        if let subId = track.serverSubtitleId {
+            return "ext:\(subId)"
+        }
+        if !track.isExternal {
+            let embedded = subtitleTracks.filter { !$0.isExternal }
+            if let idx = embedded.firstIndex(where: { $0.id == track.id }) {
+                return "emb:\(idx + 1)"
+            }
+        }
+        return nil
+    }
+
     func selectSubtitle(id: Int?) {
+        mpvQueue.async { [weak self] in
+            self?.preferredSubtitleApplied = true
+        }
         if let id, id > 0 {
             setStringProperty("sid", String(id))
             setFlagProperty("sub-visibility", true)
@@ -809,24 +845,28 @@ final class MPVEngine {
         }
     }
 
-    func cycleSubtitle() {
-        guard !subtitleTracks.isEmpty else { return }
+    /// Cycles subtitle track and returns the newly selected track (`nil` if turned off).
+    @discardableResult
+    func cycleSubtitle() -> MPVTrack? {
+        guard !subtitleTracks.isEmpty else { return nil }
+        let target: MPVTrack?
         if selectedSubtitleId == 0 {
-            selectSubtitle(id: subtitleTracks.first?.id)
+            target = subtitleTracks.first
         } else if let idx = subtitleTracks.firstIndex(where: { $0.id == selectedSubtitleId }) {
             let nextIdx = idx + 1
-            if nextIdx < subtitleTracks.count {
-                selectSubtitle(id: subtitleTracks[nextIdx].id)
-            } else {
-                selectSubtitle(id: nil)
-            }
+            target = nextIdx < subtitleTracks.count ? subtitleTracks[nextIdx] : nil
         } else {
-            selectSubtitle(id: subtitleTracks.first?.id)
+            target = subtitleTracks.first
         }
+        selectSubtitle(id: target?.id)
+        return target
     }
 
     /// Loads an external local .srt / .vtt / .ass / .ssa subtitle file and immediately activates it.
     func addLocalSubtitle(fileURL: URL) {
+        mpvQueue.async { [weak self] in
+            self?.preferredSubtitleApplied = true
+        }
         let title = fileURL.lastPathComponent
         command(["sub-add", fileURL.path, "select", title])
         setFlagProperty("sub-visibility", true)
@@ -993,22 +1033,41 @@ final class MPVEngine {
             self?.errorMessage = nil
         }
 
-        // Attach external server subtitles (Google Drive / sidecar .srt -> .vtt)
+        // Attach external server subtitles (Google Drive / uploaded / sidecar .srt -> .vtt)
         if !serverSubtitlesAttached && !pendingServerSubtitles.isEmpty {
             serverSubtitlesAttached = true
+            let pref = pendingPreferredSubtitle
             for sub in pendingServerSubtitles {
                 let label = sub.title.isEmpty ? sub.language.uppercased() : sub.title
-                if sub.language.isEmpty {
-                    command(["sub-add", sub.url, "auto", label])
+                let flag: String
+                if pref == "ext:\(sub.id)" {
+                    flag = "select"
+                } else if pref != nil {
+                    // Explicit preference exists for another track (or "off") — attach without stealing focus.
+                    flag = "cached"
                 } else {
-                    command(["sub-add", sub.url, "auto", label, sub.language])
+                    flag = "auto"
+                }
+
+                if sub.language.isEmpty {
+                    command(["sub-add", sub.url, flag, label])
+                } else {
+                    command(["sub-add", sub.url, flag, label, sub.language])
                 }
             }
+        }
+
+        if pendingPreferredSubtitle == "off" {
+            setStringProperty("sid", "no")
+            preferredSubtitleApplied = true
         }
 
         scheduleFrameRedraw()
         refreshTracksAndCodecs()
         mpvQueue.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            self?.refreshTracksAndCodecs()
+        }
+        mpvQueue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
             self?.refreshTracksAndCodecs()
         }
     }
@@ -1128,6 +1187,38 @@ final class MPVEngine {
                 } else if t.type == "sub" {
                     parsedSubs.append(track)
                     if track.isSelected { activeSid = track.id }
+                }
+            }
+        }
+
+        // Enforce saved default subtitle preference as soon as the matching track is present.
+        if !preferredSubtitleApplied, let pref = pendingPreferredSubtitle, !pref.isEmpty {
+            if pref == "off" {
+                preferredSubtitleApplied = true
+                if activeSid != 0 {
+                    setStringProperty("sid", "no")
+                    activeSid = 0
+                }
+            } else if pref.hasPrefix("ext:") {
+                let targetSubId = String(pref.dropFirst(4))
+                if let match = parsedSubs.first(where: { $0.serverSubtitleId == targetSubId }) {
+                    preferredSubtitleApplied = true
+                    if activeSid != match.id {
+                        setStringProperty("sid", String(match.id))
+                        setFlagProperty("sub-visibility", true)
+                        activeSid = match.id
+                    }
+                }
+            } else if pref.hasPrefix("emb:"), let ordinal = Int(pref.dropFirst(4)), ordinal >= 1 {
+                let embedded = parsedSubs.filter { !$0.isExternal }
+                if ordinal <= embedded.count {
+                    let match = embedded[ordinal - 1]
+                    preferredSubtitleApplied = true
+                    if activeSid != match.id {
+                        setStringProperty("sid", String(match.id))
+                        setFlagProperty("sub-visibility", true)
+                        activeSid = match.id
+                    }
                 }
             }
         }

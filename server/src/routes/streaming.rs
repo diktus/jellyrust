@@ -240,7 +240,7 @@ pub struct UploadSubtitleRequest {
 /// syncs across macOS, Android, WebUI, and Windows clients (survives Google Drive re-scans).
 pub async fn upload_item_subtitle(
     State(state): State<AppState>,
-    _auth: AuthUser,
+    auth: AuthUser,
     Path(item_id): Path<String>,
     Json(req): Json<UploadSubtitleRequest>,
 ) -> AppResult<Json<SubtitleTrackDto>> {
@@ -336,6 +336,24 @@ pub async fn upload_item_subtitle(
     .execute(&state.pool)
     .await?;
 
+    // Automatically make the newly uploaded subtitle the user's saved default for this item.
+    let pref_val = format!("ext:{sub_id}");
+    let now = chrono::Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        r#"
+        INSERT INTO playback_progress (user_id, item_id, position_secs, played, last_played_at, preferred_subtitle)
+        VALUES (?, ?, 0.0, 0, ?, ?)
+        ON CONFLICT(user_id, item_id) DO UPDATE SET
+            preferred_subtitle = excluded.preferred_subtitle
+        "#,
+    )
+    .bind(&auth.user_id)
+    .bind(&item_id)
+    .bind(&now)
+    .bind(&pref_val)
+    .execute(&state.pool)
+    .await;
+
     Ok(Json(SubtitleTrackDto {
         id: sub_id,
         item_id,
@@ -369,6 +387,15 @@ pub async fn delete_item_subtitle(
         .bind(&item_id)
         .execute(&state.pool)
         .await?;
+
+    let pref_key = format!("ext:{sub_id}");
+    let _ = sqlx::query(
+        "UPDATE playback_progress SET preferred_subtitle = NULL WHERE item_id = ? AND preferred_subtitle = ?",
+    )
+    .bind(&item_id)
+    .bind(&pref_key)
+    .execute(&state.pool)
+    .await;
 
     if let Some(p) = file_path {
         if p.contains("uploaded_subtitles") {

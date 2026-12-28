@@ -96,3 +96,52 @@ pub async fn get_progress(
         last_played_at,
     }))
 }
+
+#[derive(Debug, serde::Deserialize)]
+pub struct SubtitlePreferenceRequest {
+    pub preferred_subtitle: Option<String>,
+}
+
+/// Saves the user's chosen default subtitle track for an item (`ext:<sub_id>`, `emb:<ordinal>`, `off`, or `null`).
+pub async fn set_subtitle_preference(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Path(item_id): Path<String>,
+    Json(req): Json<SubtitlePreferenceRequest>,
+) -> AppResult<Json<serde_json::Value>> {
+    let exists: Option<(String,)> = sqlx::query_as("SELECT id FROM media_items WHERE id = ?")
+        .bind(&item_id)
+        .fetch_optional(&state.pool)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound("Media item not found".into()));
+    }
+
+    let cleaned = req
+        .preferred_subtitle
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(160).collect::<String>());
+    let now = Utc::now().to_rfc3339();
+
+    sqlx::query(
+        r#"
+        INSERT INTO playback_progress (user_id, item_id, position_secs, played, last_played_at, preferred_subtitle)
+        VALUES (?, ?, 0.0, 0, ?, ?)
+        ON CONFLICT(user_id, item_id) DO UPDATE SET
+            preferred_subtitle = excluded.preferred_subtitle
+        "#,
+    )
+    .bind(&auth.user_id)
+    .bind(&item_id)
+    .bind(&now)
+    .bind(&cleaned)
+    .execute(&state.pool)
+    .await?;
+
+    Ok(Json(serde_json::json!({
+        "item_id": item_id,
+        "preferred_subtitle": cleaned,
+    })))
+}

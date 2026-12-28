@@ -387,7 +387,7 @@ struct PlayerView: View {
             // Subtitle Selector + Local .SRT Loader Menu
             Menu {
                 Button {
-                    engine.selectSubtitle(id: nil)
+                    selectAndSaveSubtitle(nil)
                 } label: {
                     HStack {
                         Text("Matikan Subtitle")
@@ -401,7 +401,7 @@ struct PlayerView: View {
                     Divider()
                     ForEach(engine.subtitleTracks) { track in
                         Button {
-                            engine.selectSubtitle(id: track.id)
+                            selectAndSaveSubtitle(track)
                         } label: {
                             HStack {
                                 Text(track.displayName)
@@ -907,13 +907,14 @@ struct PlayerView: View {
 
         let headers = await client.authHeaders()
 
-        // Fetch fresh item details so sidecar subtitles from server are always up-to-date
+        // Fetch fresh item details so sidecar subtitles & saved subtitle preference from server are always up-to-date
         let freshItem = (try? await client.getItem(itemId: item.id)) ?? item
         var serverSubs: [ServerSubtitleSpec] = []
         for sub in freshItem.subtitles {
             if let subURL = await client.subtitleURL(itemId: freshItem.id, subtitleId: sub.id) {
                 serverSubs.append(
                     ServerSubtitleSpec(
+                        id: sub.id,
                         url: subURL.absoluteString,
                         title: sub.title.isEmpty ? sub.language.uppercased() : sub.title,
                         language: sub.language
@@ -929,8 +930,25 @@ struct PlayerView: View {
             url: url,
             headers: headers,
             startPosition: startPos,
-            serverSubtitles: serverSubs
+            serverSubtitles: serverSubs,
+            preferredSubtitle: freshItem.preferredSubtitle
         )
+    }
+
+    private func selectAndSaveSubtitle(_ track: MPVTrack?) {
+        engine.selectSubtitle(id: track?.id)
+        saveSubtitlePreference(for: track)
+    }
+
+    private func saveSubtitlePreference(for track: MPVTrack?) {
+        guard let prefKey = engine.preferenceKey(for: track),
+              let client = state.client else { return }
+        let itemId = item.id
+        let label = track?.displayName ?? "Mati"
+        engine.showToast(track == nil ? "Subtitle dimatikan (disimpan)" : "Default subtitle: \(label)")
+        Task {
+            await client.setSubtitlePreference(itemId: itemId, preferredSubtitle: prefKey)
+        }
     }
 
     private func openLocalSubtitlePicker() {
@@ -1247,7 +1265,8 @@ struct PlayerView: View {
                 showCodecPanel.toggle()
                 return nil
             case "s":
-                engine.cycleSubtitle()
+                let nextTrack = engine.cycleSubtitle()
+                saveSubtitlePreference(for: nextTrack)
                 revealControlsTemporarily()
                 return nil
             default:

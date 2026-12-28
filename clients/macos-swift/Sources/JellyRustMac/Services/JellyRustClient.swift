@@ -208,6 +208,20 @@ actor JellyRustClient {
         return try await send(req)
     }
 
+    func setSubtitlePreference(itemId: String, preferredSubtitle: String?) async {
+        let payload = try? JSONEncoder().encode(
+            SubtitlePreferenceRequest(preferredSubtitle: preferredSubtitle)
+        )
+        guard let req = try? makeRequest(
+            path: "/Items/\(itemId)/SubtitlePreference",
+            method: "POST",
+            body: payload
+        ) else {
+            return
+        }
+        _ = try? await session.data(for: req)
+    }
+
     func posterURL(relativePath: String?) -> URL? {
         guard let relativePath, !relativePath.isEmpty else { return nil }
         let tok = token ?? ""

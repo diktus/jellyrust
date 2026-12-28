@@ -13,6 +13,8 @@ import dev.jellyrust.android.data.model.ScanReportDto
 import dev.jellyrust.android.data.model.SeasonDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
 import dev.jellyrust.android.data.model.SeriesListResponse
+import dev.jellyrust.android.data.model.SubtitlePreferenceRequest
+import dev.jellyrust.android.data.model.SubtitlePreferenceResponse
 import dev.jellyrust.android.data.model.SubtitleTrackDto
 import dev.jellyrust.android.data.model.UploadSubtitleRequest
 import dev.jellyrust.android.data.model.UserDto
@@ -76,6 +78,12 @@ interface JellyRustApi {
         @Path("id") itemId: String,
         @Body request: UploadSubtitleRequest,
     ): SubtitleTrackDto
+
+    @POST("Items/{id}/SubtitlePreference")
+    suspend fun setSubtitlePreference(
+        @Path("id") itemId: String,
+        @Body request: SubtitlePreferenceRequest,
+    ): SubtitlePreferenceResponse
 
     @POST("Sessions/Playing/Progress")
     suspend fun reportProgress(@Body request: PlaybackProgressRequest): PlaybackProgressDto

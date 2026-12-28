@@ -20,6 +20,7 @@ data class PlayerTrackOption(
     val label: String,
     val detail: String,
     val isSelected: Boolean,
+    val preferenceKey: String? = null,
 )
 
 /**
@@ -32,6 +33,10 @@ class MediaPlayerManager(
 ) {
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
 
+    private var loadedExternalSubIds: List<String> = emptyList()
+    private var pendingPreferredSubtitle: String? = null
+    private var preferredSubtitleApplied: Boolean = false
+
     fun loadItem(
         item: MediaItemDto,
         mode: StreamMode,
@@ -39,9 +44,17 @@ class MediaPlayerManager(
         preferredSubtitleId: String? = null,
     ) {
         val streamUrl = repository.buildStreamUrl(item.id, mode)
+        loadedExternalSubIds = item.subtitles.map { it.id }
+
+        val effectivePref = preferredSubtitleId?.let { "ext:$it" } ?: item.preferredSubtitle
+        pendingPreferredSubtitle = effectivePref
+        preferredSubtitleApplied = false
+
+        val preferredExtId = effectivePref?.takeIf { it.startsWith("ext:") }?.removePrefix("ext:")
 
         val defaultSubIndex = when {
-            preferredSubtitleId != null -> item.subtitles.indexOfFirst { it.id == preferredSubtitleId }
+            effectivePref == "off" || effectivePref?.startsWith("emb:") == true -> -1
+            preferredExtId != null -> item.subtitles.indexOfFirst { it.id == preferredExtId }
             else -> item.subtitles.indexOfFirst {
                 it.language.equals("id", ignoreCase = true) || it.language.equals("ind", ignoreCase = true)
             }.takeIf { it >= 0 } ?: 0
@@ -69,14 +82,17 @@ class MediaPlayerManager(
             mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
 
-        // Ensure text tracks are enabled when reloading with a newly uploaded subtitle
-        if (preferredSubtitleId != null) {
-            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
-                .buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .build()
+        // Reset text track overrides for the new item and honor explicit "off" right away.
+        val paramsBuilder = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+        if (effectivePref == "off") {
+            paramsBuilder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            preferredSubtitleApplied = true
+        } else {
+            paramsBuilder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         }
+        exoPlayer.trackSelectionParameters = paramsBuilder.build()
 
         exoPlayer.setMediaItem(mediaItemBuilder.build())
         exoPlayer.prepare()
@@ -86,6 +102,26 @@ class MediaPlayerManager(
         exoPlayer.playWhenReady = true
     }
 
+    /**
+     * Forces selection of the saved subtitle track once ExoPlayer finishes discovering tracks
+     * (ensuring external WebVTT overrides default embedded MKV subtitle tracks).
+     */
+    fun applySavedSubtitlePreferenceIfNeeded() {
+        if (preferredSubtitleApplied) return
+        val pref = pendingPreferredSubtitle?.takeIf { it.isNotBlank() } ?: return
+        if (pref == "off") {
+            preferredSubtitleApplied = true
+            selectSubtitleTrack(null)
+            return
+        }
+        val tracks = listSubtitleTracks()
+        val match = tracks.firstOrNull { it.preferenceKey == pref } ?: return
+        preferredSubtitleApplied = true
+        if (!match.isSelected || isSubtitleDisabled()) {
+            selectSubtitleTrack(match)
+        }
+    }
+
     fun isSubtitleDisabled(): Boolean =
         exoPlayer.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
 
@@ -93,6 +129,7 @@ class MediaPlayerManager(
         val disabled = isSubtitleDisabled()
         val results = mutableListOf<PlayerTrackOption>()
         var idxCounter = 1
+        var embeddedOrdinal = 0
         for ((gIdx, group) in exoPlayer.currentTracks.groups.withIndex()) {
             if (group.type != C.TRACK_TYPE_TEXT) continue
             for (tIdx in 0 until group.length) {
@@ -109,6 +146,16 @@ class MediaPlayerManager(
                     langDisplay.isNotEmpty() -> langDisplay
                     else -> "Subtitle #$idxCounter"
                 }
+                val fmtId = fmt.id.orEmpty()
+                val matchedExtId = loadedExternalSubIds.firstOrNull { subId ->
+                    fmtId == subId || fmtId.endsWith(":$subId") || fmtId.endsWith("/$subId")
+                }
+                val prefKey = if (matchedExtId != null) {
+                    "ext:$matchedExtId"
+                } else {
+                    embeddedOrdinal++
+                    "emb:$embeddedOrdinal"
+                }
                 val mimeTag = when (fmt.sampleMimeType) {
                     MimeTypes.TEXT_VTT -> "WebVTT / Server"
                     MimeTypes.APPLICATION_SUBRIP -> "SRT · Embedded"
@@ -124,12 +171,13 @@ class MediaPlayerManager(
 
                 results.add(
                     PlayerTrackOption(
-                        id = "text-$gIdx-$tIdx-${fmt.id.orEmpty()}",
+                        id = "text-$gIdx-$tIdx-$fmtId",
                         group = group.mediaTrackGroup,
                         trackIndex = tIdx,
                         label = title,
                         detail = detail,
                         isSelected = !disabled && group.isTrackSelected(tIdx),
+                        preferenceKey = prefKey,
                     )
                 )
                 idxCounter++
@@ -186,6 +234,7 @@ class MediaPlayerManager(
     }
 
     fun selectSubtitleTrack(option: PlayerTrackOption?) {
+        preferredSubtitleApplied = true
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
         if (option == null) {
             builder

@@ -104,6 +104,7 @@ struct MediaItemDto: Codable, Identifiable, Hashable, Sendable {
     let overview: String?
     let hasPoster: Bool
     let posterUrl: String?
+    let preferredSubtitle: String?
 
     var episodeCode: String {
         guard let s = seasonNumber, let e = episodeNumber else { return "" }
@@ -152,6 +153,7 @@ struct MediaItemDto: Codable, Identifiable, Hashable, Sendable {
         case episodeTitle = "episode_title"
         case hasPoster = "has_poster"
         case posterUrl = "poster_url"
+        case preferredSubtitle = "preferred_subtitle"
     }
 }
 
@@ -257,6 +259,14 @@ struct UploadSubtitleRequest: Codable, Sendable {
     let content: String
     let language: String?
     let title: String?
+}
+
+struct SubtitlePreferenceRequest: Codable, Sendable {
+    let preferredSubtitle: String?
+
+    enum CodingKeys: String, CodingKey {
+        case preferredSubtitle = "preferred_subtitle"
+    }
 }
 
 struct PlaybackRequest: Identifiable, Sendable {
