@@ -269,7 +269,9 @@ final class MPVVideoNSView: NSView {
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        onMouseMoved?()
+        if abs(event.deltaX) > 0.1 || abs(event.deltaY) > 0.1 {
+            onMouseMoved?()
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

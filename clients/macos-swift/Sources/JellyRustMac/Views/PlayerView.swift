@@ -18,6 +18,7 @@ struct PlayerView: View {
     @State private var hideControlsTask: Task<Void, Never>? = nil
     @State private var progressSyncTask: Task<Void, Never>? = nil
     @State private var keyMonitor: Any? = nil
+    @State private var mouseMonitor: Any? = nil
     @State private var hasReportedStop: Bool = false
     @State private var isFullscreenWindow: Bool = false
 
@@ -231,30 +232,51 @@ struct PlayerView: View {
             await loadStream()
         }
         .onChange(of: engine.isPaused) { _, paused in
-            if paused && engine.isLoaded && engine.position > 1.0 {
-                Task { await syncProgress(stopped: false) }
+            if paused {
+                hideControlsTask?.cancel()
+                showControls = true
+                showMouseCursor()
+                if engine.isLoaded && engine.position > 1.0 {
+                    Task { await syncProgress(stopped: false) }
+                }
+            } else {
+                revealControlsTemporarily()
             }
         }
         .onChange(of: engine.eofReached) { _, reached in
-            if reached && engine.isLoaded {
-                Task { await syncProgress(stopped: true, explicitPlayed: true) }
+            if reached {
+                showMouseCursor()
+                if engine.isLoaded {
+                    Task { await syncProgress(stopped: true, explicitPlayed: true) }
+                }
+            }
+        }
+        .onChange(of: showCodecPanel) { _, visible in
+            if visible {
+                showMouseCursor()
+            } else if !engine.isPaused {
+                revealControlsTemporarily()
             }
         }
         .onAppear {
             hasReportedStop = false
             isFullscreenWindow = NSApp.keyWindow?.styleMask.contains(.fullScreen) == true
             configureWindowChrome(forPlayer: true)
-            installKeyboardMonitor()
+            installInputMonitors()
             startProgressSyncLoop()
             revealControlsTemporarily()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
             isFullscreenWindow = true
             configureWindowChrome(forPlayer: true)
+            if !engine.isPaused {
+                revealControlsTemporarily()
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { _ in
             isFullscreenWindow = false
             configureWindowChrome(forPlayer: true)
+            showMouseCursor()
         }
         .onDisappear {
             if !hasReportedStop, let client = state.client {
@@ -741,6 +763,9 @@ struct PlayerView: View {
     }
 
     private func openLocalSubtitlePicker() {
+        hideControlsTask?.cancel()
+        showMouseCursor()
+
         let panel = NSOpenPanel()
         panel.title = "Pilih File Subtitle (.srt, .vtt, .ass)"
         panel.prompt = "Muat & Sinkronkan"
@@ -756,6 +781,9 @@ struct PlayerView: View {
 
         if panel.runModal() == .OK, let url = panel.url {
             loadAndUploadLocalSubtitle(fileURL: url)
+        }
+        if !engine.isPaused {
+            revealControlsTemporarily()
         }
     }
 
@@ -846,21 +874,45 @@ struct PlayerView: View {
         }
     }
 
+    private func showMouseCursor() {
+        NSCursor.setHiddenUntilMouseMoves(false)
+    }
+
+    private func hideMouseCursorIfEligible() {
+        guard NSApp.isActive,
+              !engine.isPaused,
+              !isScrubbing,
+              !engine.eofReached,
+              !showCodecPanel,
+              NSApp.modalWindow == nil,
+              NSApp.keyWindow?.attachedSheet == nil
+        else { return }
+
+        let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible })
+        let inFullscreen = isFullscreenWindow || (window?.styleMask.contains(.fullScreen) == true)
+        let mouseInsideWindow = window?.frame.contains(NSEvent.mouseLocation) ?? false
+        if inFullscreen || mouseInsideWindow {
+            NSCursor.setHiddenUntilMouseMoves(true)
+        }
+    }
+
     private func revealControlsTemporarily() {
+        showMouseCursor()
         showControls = true
         hideControlsTask?.cancel()
         hideControlsTask = Task {
             try? await Task.sleep(for: .seconds(3.2))
-            if !Task.isCancelled && !engine.isPaused && !isScrubbing {
+            if !Task.isCancelled && !engine.isPaused && !isScrubbing && !engine.eofReached {
                 await MainActor.run {
                     showControls = false
+                    hideMouseCursorIfEligible()
                 }
             }
         }
     }
 
-    private func installKeyboardMonitor() {
-        removeKeyboardMonitor()
+    private func installInputMonitors() {
+        removeInputMonitors()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             // Ignore when modifiers like Cmd are pressed (let macOS handle Cmd+Q, Cmd+W, etc.)
             if event.modifierFlags.contains(.command) || event.modifierFlags.contains(.control) {
@@ -917,12 +969,23 @@ struct PlayerView: View {
                 return event
             }
         }
+
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
+            if abs(event.deltaX) > 0.1 || abs(event.deltaY) > 0.1 {
+                revealControlsTemporarily()
+            }
+            return event
+        }
     }
 
-    private func removeKeyboardMonitor() {
+    private func removeInputMonitors() {
         if let monitor = keyMonitor {
             NSEvent.removeMonitor(monitor)
             keyMonitor = nil
+        }
+        if let monitor = mouseMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMonitor = nil
         }
     }
 
@@ -962,6 +1025,7 @@ struct PlayerView: View {
                 return
             }
             if forPlayer {
+                window.acceptsMouseMovedEvents = true
                 window.toolbar?.isVisible = false
                 window.titleVisibility = .hidden
                 window.titlebarAppearsTransparent = true
@@ -979,7 +1043,8 @@ struct PlayerView: View {
         hideControlsTask = nil
         progressSyncTask?.cancel()
         progressSyncTask = nil
-        removeKeyboardMonitor()
+        removeInputMonitors()
+        showMouseCursor()
         configureWindowChrome(forPlayer: false)
         engine.shutdown()
     }
