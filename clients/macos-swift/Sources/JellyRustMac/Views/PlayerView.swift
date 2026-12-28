@@ -21,6 +21,10 @@ struct PlayerView: View {
     @State private var mouseMonitor: Any? = nil
     @State private var hasReportedStop: Bool = false
     @State private var isFullscreenWindow: Bool = false
+    @State private var sleepInhibitor = DisplaySleepInhibitor()
+    @State private var savedNormalFrame: NSRect? = nil
+    @State private var pendingEnterPipAfterExitFullscreen: Bool = false
+    @State private var isHoveringPip: Bool = false
 
     private var item: MediaItemDto { request.item }
 
@@ -91,12 +95,17 @@ struct PlayerView: View {
             // Native libmpv GPU Video Surface (MKV, MP4, HEVC, AV1, DTS, ASS/SRT)
             MPVVideoView(
                 engine: engine,
+                isPipMode: state.isPipMode,
                 onSingleClick: {
                     engine.togglePlayPause()
                     revealControlsTemporarily()
                 },
                 onDoubleClick: {
-                    toggleFullscreen()
+                    if state.isPipMode {
+                        exitPipMode(animate: true)
+                    } else {
+                        toggleFullscreen()
+                    }
                 },
                 onMouseMoved: {
                     revealControlsTemporarily()
@@ -203,7 +212,7 @@ struct PlayerView: View {
             }
 
             // Floating Translucent Codec Info HUD Card
-            if showCodecPanel {
+            if showCodecPanel && !state.isPipMode {
                 VStack {
                     HStack {
                         Spacer()
@@ -215,8 +224,13 @@ struct PlayerView: View {
                 }
             }
 
-            // Auto-Hiding Cinema Top & Bottom HUD Controls
-            if showControls || engine.isPaused || engine.eofReached {
+            // Auto-Hiding Cinema Top & Bottom HUD Controls (or compact Pop-up Window HUD)
+            if state.isPipMode {
+                if isHoveringPip || showControls || engine.isPaused || engine.eofReached {
+                    pipOverlay
+                        .transition(.opacity.animation(.easeInOut(duration: 0.18)))
+                }
+            } else if showControls || engine.isPaused || engine.eofReached {
                 VStack(spacing: 0) {
                     topBar
                     Spacer()
@@ -225,6 +239,9 @@ struct PlayerView: View {
                 .transition(.opacity.animation(.easeInOut(duration: 0.2)))
             }
         }
+        .onHover { hovering in
+            isHoveringPip = hovering
+        }
         .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
             handleSubtitleDrop(providers)
         }
@@ -232,6 +249,7 @@ struct PlayerView: View {
             await loadStream()
         }
         .onChange(of: engine.isPaused) { _, paused in
+            updateDisplaySleepInhibition()
             if paused {
                 hideControlsTask?.cancel()
                 showControls = true
@@ -244,12 +262,16 @@ struct PlayerView: View {
             }
         }
         .onChange(of: engine.eofReached) { _, reached in
+            updateDisplaySleepInhibition()
             if reached {
                 showMouseCursor()
                 if engine.isLoaded {
                     Task { await syncProgress(stopped: true, explicitPlayed: true) }
                 }
             }
+        }
+        .onChange(of: engine.errorMessage) { _, _ in
+            updateDisplaySleepInhibition()
         }
         .onChange(of: showCodecPanel) { _, visible in
             if visible {
@@ -264,6 +286,7 @@ struct PlayerView: View {
             configureWindowChrome(forPlayer: true)
             installInputMonitors()
             startProgressSyncLoop()
+            updateDisplaySleepInhibition()
             revealControlsTemporarily()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { _ in
@@ -277,6 +300,12 @@ struct PlayerView: View {
             isFullscreenWindow = false
             configureWindowChrome(forPlayer: true)
             showMouseCursor()
+            if pendingEnterPipAfterExitFullscreen {
+                pendingEnterPipAfterExitFullscreen = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                    enterPipMode()
+                }
+            }
         }
         .onDisappear {
             if !hasReportedStop, let client = state.client {
@@ -634,6 +663,19 @@ struct PlayerView: View {
                 .menuStyle(.borderlessButton)
                 .fixedSize()
 
+                // Pop-up Window (Floating Picture-in-Picture) Toggle
+                Button {
+                    togglePipMode()
+                } label: {
+                    Image(systemName: "pip.enter")
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.14), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Pop-up Window / Mini-Player (P)")
+
                 // Native macOS Fullscreen Toggle
                 Button {
                     toggleFullscreen()
@@ -658,6 +700,135 @@ struct PlayerView: View {
                 endPoint: .bottom
             )
         )
+    }
+
+    // MARK: - Compact Floating Pop-up Window (PiP) Overlay
+
+    private var pipOverlay: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(item.displayTitle)
+                    .font(.caption.bold())
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                Spacer()
+                Button {
+                    exitPipMode(animate: true)
+                } label: {
+                    Image(systemName: "pip.exit")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Kembalikan ke Jendela Penuh (P)")
+
+                Button {
+                    closePlayer()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 11, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(Color.black.opacity(0.55), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help("Tutup Pemutar")
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 12)
+            .background(
+                LinearGradient(
+                    colors: [Color.black.opacity(0.78), .clear],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+
+            Spacer()
+
+            VStack(spacing: 6) {
+                Slider(
+                    value: Binding(
+                        get: {
+                            isScrubbing ? scrubValue : min(engine.position, max(engine.duration, 1))
+                        },
+                        set: { newValue in
+                            scrubValue = newValue
+                        }
+                    ),
+                    in: 0...max(engine.duration, 1),
+                    onEditingChanged: { editing in
+                        isScrubbing = editing
+                        if !editing {
+                            engine.seek(to: scrubValue)
+                        }
+                    }
+                )
+                .controlSize(.mini)
+                .tint(CinemaColors.accentCyanBright)
+
+                HStack(spacing: 12) {
+                    Text(formatClock(isScrubbing ? scrubValue : engine.position))
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.white.opacity(0.85))
+
+                    Spacer()
+
+                    Button {
+                        engine.seekRelative(-10)
+                    } label: {
+                        Image(systemName: "gobackward.10")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        engine.togglePlayPause()
+                    } label: {
+                        Image(systemName: (engine.isPaused || engine.eofReached) ? "play.fill" : "pause.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(CinemaColors.playWhiteInk)
+                            .frame(width: 30, height: 30)
+                            .background(Color.white, in: Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        engine.seekRelative(10)
+                    } label: {
+                        Image(systemName: "goforward.10")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        engine.toggleMute()
+                    } label: {
+                        Image(systemName: volumeIcon)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+            .background(
+                LinearGradient(
+                    colors: [.clear, Color.black.opacity(0.85)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+        }
     }
 
     // MARK: - Codec Info HUD Card
@@ -857,12 +1028,120 @@ struct PlayerView: View {
         return String(decoding: data, as: UTF8.self)
     }
 
+    private func activePlayerWindow() -> NSWindow? {
+        NSApp.keyWindow ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeKey }) ?? NSApp.windows.first(where: { $0.canBecomeKey })
+    }
+
+    private func updateDisplaySleepInhibition() {
+        let shouldKeepAwake = !engine.isPaused && !engine.eofReached && engine.errorMessage == nil
+        sleepInhibitor.setActive(shouldKeepAwake, reason: "JellyRust sedang memutar \(item.displayTitle)")
+    }
+
     private func toggleFullscreen() {
-        NSApp.keyWindow?.toggleFullScreen(nil)
+        if state.isPipMode {
+            exitPipMode(animate: false)
+        }
+        activePlayerWindow()?.toggleFullScreen(nil)
+    }
+
+    private func togglePipMode() {
+        if state.isPipMode {
+            exitPipMode(animate: true)
+        } else {
+            enterPipMode()
+        }
+    }
+
+    private func enterPipMode() {
+        guard let window = activePlayerWindow() else { return }
+        if window.styleMask.contains(.fullScreen) {
+            pendingEnterPipAfterExitFullscreen = true
+            window.toggleFullScreen(nil)
+            return
+        }
+
+        if savedNormalFrame == nil {
+            savedNormalFrame = window.frame
+        }
+        showCodecPanel = false
+        showMouseCursor()
+        state.isPipMode = true
+
+        let aspect: CGFloat = {
+            if let w = effectiveWidth, let h = effectiveHeight, w > 0, h > 0 {
+                return min(max(CGFloat(w) / CGFloat(h), 1.2), 2.5)
+            }
+            return 16.0 / 9.0
+        }()
+
+        // Dispatch next cycle so SwiftUI releases the 1020x660 min-size constraint before shrinking.
+        DispatchQueue.main.async {
+            guard let win = activePlayerWindow() else { return }
+            let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let pipWidth: CGFloat = min(480, max(360, screenFrame.width * 0.30))
+            let pipHeight: CGFloat = round(pipWidth / aspect)
+            let margin: CGFloat = 22
+            let pipFrame = NSRect(
+                x: screenFrame.maxX - pipWidth - margin,
+                y: screenFrame.minY + margin,
+                width: pipWidth,
+                height: pipHeight
+            )
+
+            win.minSize = NSSize(width: 320, height: 180)
+            win.contentMinSize = NSSize(width: 320, height: 180)
+            win.contentAspectRatio = NSSize(width: aspect, height: 1.0)
+            win.level = .floating
+            win.collectionBehavior.insert([.canJoinAllSpaces, .fullScreenAuxiliary])
+            win.isMovableByWindowBackground = true
+            win.standardWindowButton(.closeButton)?.isHidden = true
+            win.standardWindowButton(.miniaturizeButton)?.isHidden = true
+            win.standardWindowButton(.zoomButton)?.isHidden = true
+            win.setFrame(pipFrame, display: true, animate: true)
+            engine.showToast("Mode Pop-up Window (Selalu di Atas)")
+        }
+    }
+
+    private func exitPipMode(animate: Bool) {
+        pendingEnterPipAfterExitFullscreen = false
+        let restoreFrame = savedNormalFrame
+        savedNormalFrame = nil
+        state.isPipMode = false
+
+        guard let win = activePlayerWindow() else { return }
+        win.level = .normal
+        win.collectionBehavior.remove([.canJoinAllSpaces, .fullScreenAuxiliary])
+        win.isMovableByWindowBackground = false
+        win.resizeIncrements = NSSize(width: 1, height: 1)
+        win.standardWindowButton(.closeButton)?.isHidden = false
+        win.standardWindowButton(.miniaturizeButton)?.isHidden = false
+        win.standardWindowButton(.zoomButton)?.isHidden = false
+        win.minSize = NSSize(width: 1020, height: 660)
+        win.contentMinSize = NSSize(width: 1020, height: 660)
+
+        if let target = restoreFrame {
+            win.setFrame(target, display: true, animate: animate)
+        } else {
+            let screenFrame = (win.screen ?? NSScreen.main)?.visibleFrame
+                ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+            let w: CGFloat = min(1180, screenFrame.width - 80)
+            let h: CGFloat = min(740, screenFrame.height - 80)
+            let centered = NSRect(
+                x: screenFrame.midX - w / 2,
+                y: screenFrame.midY - h / 2,
+                width: w,
+                height: h
+            )
+            win.setFrame(centered, display: true, animate: animate)
+        }
     }
 
     private func closePlayer() {
-        if let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
+        if state.isPipMode {
+            exitPipMode(animate: false)
+        }
+        if let win = activePlayerWindow(), win.styleMask.contains(.fullScreen) {
             win.toggleFullScreen(nil)
         }
         hasReportedStop = true
@@ -880,6 +1159,7 @@ struct PlayerView: View {
 
     private func hideMouseCursorIfEligible() {
         guard NSApp.isActive,
+              !state.isPipMode,
               !engine.isPaused,
               !isScrubbing,
               !engine.eofReached,
@@ -940,7 +1220,9 @@ struct PlayerView: View {
                 revealControlsTemporarily()
                 return nil
             case 53: // Escape
-                if let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
+                if state.isPipMode {
+                    exitPipMode(animate: true)
+                } else if let win = NSApp.keyWindow, win.styleMask.contains(.fullScreen) {
                     win.toggleFullScreen(nil)
                 } else {
                     closePlayer()
@@ -953,6 +1235,9 @@ struct PlayerView: View {
             switch event.charactersIgnoringModifiers?.lowercased() {
             case "f":
                 toggleFullscreen()
+                return nil
+            case "p":
+                togglePipMode()
                 return nil
             case "m":
                 engine.toggleMute()
@@ -1021,7 +1306,7 @@ struct PlayerView: View {
 
     private func configureWindowChrome(forPlayer: Bool) {
         DispatchQueue.main.async {
-            guard let window = NSApp.keyWindow ?? NSApp.windows.first(where: { $0.canBecomeKey }) else {
+            guard let window = activePlayerWindow() else {
                 return
             }
             if forPlayer {
@@ -1031,6 +1316,13 @@ struct PlayerView: View {
                 window.titlebarAppearsTransparent = true
                 window.styleMask.insert(.fullSizeContentView)
             } else {
+                window.level = .normal
+                window.collectionBehavior.remove([.canJoinAllSpaces, .fullScreenAuxiliary])
+                window.isMovableByWindowBackground = false
+                window.resizeIncrements = NSSize(width: 1, height: 1)
+                window.standardWindowButton(.closeButton)?.isHidden = false
+                window.standardWindowButton(.miniaturizeButton)?.isHidden = false
+                window.standardWindowButton(.zoomButton)?.isHidden = false
                 window.titlebarAppearsTransparent = false
                 window.titleVisibility = .visible
                 window.toolbar?.isVisible = true
@@ -1044,6 +1336,10 @@ struct PlayerView: View {
         progressSyncTask?.cancel()
         progressSyncTask = nil
         removeInputMonitors()
+        sleepInhibitor.release()
+        if state.isPipMode {
+            exitPipMode(animate: false)
+        }
         showMouseCursor()
         configureWindowChrome(forPlayer: false)
         engine.shutdown()

@@ -267,6 +267,9 @@ final class MPVVideoNSView: NSView {
         trackingAreaRef = area
     }
 
+    var isPipMode: Bool = false
+    private var didDragInPip: Bool = false
+
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
         if abs(event.deltaX) > 0.1 || abs(event.deltaY) > 0.1 {
@@ -275,22 +278,41 @@ final class MPVVideoNSView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        didDragInPip = false
         if event.clickCount == 2 {
             onDoubleClick?()
-        } else if event.clickCount == 1 {
+        } else if event.clickCount == 1 && !isPipMode {
             onSingleClick?()
         }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if isPipMode {
+            didDragInPip = true
+            window?.performDrag(with: event)
+        } else {
+            super.mouseDragged(with: event)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if isPipMode && !didDragInPip && event.clickCount == 1 {
+            onSingleClick?()
+        }
+        didDragInPip = false
     }
 }
 
 struct MPVVideoView: NSViewRepresentable {
     let engine: MPVEngine
+    var isPipMode: Bool = false
     var onSingleClick: () -> Void
     var onDoubleClick: () -> Void
     var onMouseMoved: () -> Void
 
     func makeNSView(context: Context) -> MPVVideoNSView {
         let view = MPVVideoNSView(engine: engine)
+        view.isPipMode = isPipMode
         view.onSingleClick = onSingleClick
         view.onDoubleClick = onDoubleClick
         view.onMouseMoved = onMouseMoved
@@ -299,6 +321,7 @@ struct MPVVideoView: NSViewRepresentable {
 
     func updateNSView(_ nsView: MPVVideoNSView, context: Context) {
         nsView.engine = engine
+        nsView.isPipMode = isPipMode
         nsView.onSingleClick = onSingleClick
         nsView.onDoubleClick = onDoubleClick
         nsView.onMouseMoved = onMouseMoved

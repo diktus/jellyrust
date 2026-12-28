@@ -57,6 +57,7 @@ let package = Package(
                 .linkedFramework("QuartzCore"),
                 .linkedFramework("CoreVideo"),
                 .linkedFramework("CoreFoundation"),
+                .linkedFramework("IOKit"),
                 .unsafeFlags(ldFlags),
             ]
         ),

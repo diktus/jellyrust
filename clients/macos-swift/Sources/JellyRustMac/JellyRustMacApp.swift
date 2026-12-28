@@ -93,6 +93,7 @@ struct JellyRustMacApp: App {
                             appState.startPlayback(nextItem, resume: false, queue: remaining)
                         },
                         onClose: {
+                            appState.isPipMode = false
                             appState.activePlayback = nil
                             Task {
                                 await appState.refreshAll()
@@ -112,7 +113,10 @@ struct JellyRustMacApp: App {
             .environment(appState)
             .preferredColorScheme(.dark)
             .tint(CinemaColors.accentCyan)
-            .frame(minWidth: 1020, minHeight: 660)
+            .frame(
+                minWidth: appState.isPipMode ? 320 : 1020,
+                minHeight: appState.isPipMode ? 180 : 660
+            )
             .task {
                 await appState.restoreSessionIfAvailable()
             }

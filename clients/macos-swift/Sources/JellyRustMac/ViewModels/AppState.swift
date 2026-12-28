@@ -39,6 +39,7 @@ final class AppState {
     var items: [MediaItemDto] = []
     var searchQuery: String = ""
     var activePlayback: PlaybackRequest? = nil
+    var isPipMode: Bool = false
     var errorMessage: String? = nil
     var statusMessage: String? = nil
     var isLoading: Bool = false
