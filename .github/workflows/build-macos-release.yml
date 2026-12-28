@@ -1,0 +1,102 @@
+name: Build & Release macOS Client
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "clients/macos-swift/**"
+      - ".github/workflows/build-macos-release.yml"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to publish the macOS build"
+        required: true
+        default: "v0.1.0"
+      macos_runner:
+        description: "GitHub macOS Apple Silicon runner"
+        type: choice
+        options:
+          - macos-15
+          - macos-latest
+        required: false
+        default: "macos-15"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-macos-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release-macos:
+    name: Build macOS Swift Client (.dmg + .zip) & Publish Release
+    runs-on: ${{ inputs.macos_runner || 'macos-15' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install libmpv via Homebrew
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: |
+          brew install mpv
+          ls -la /opt/homebrew/include/mpv/ /opt/homebrew/lib/libmpv*
+
+      - name: Build & Bundle JellyRust.app
+        run: |
+          chmod +x clients/macos-swift/scripts/build_local_app.sh
+          ./clients/macos-swift/scripts/build_local_app.sh
+
+      - name: Verify Bundle & Package ZIP + DMG
+        run: |
+          APP_DIR="clients/macos-swift/build/JellyRust.app"
+          DIST_DIR="$RUNNER_TEMP/dist-macos"
+          DMG_STAGE="$RUNNER_TEMP/dmg-stage"
+
+          echo "=== Verifying linked libraries ==="
+          otool -L "$APP_DIR/Contents/MacOS/JellyRustMac"
+
+          echo "=== Verifying ad-hoc code signature ==="
+          codesign --verify --deep --strict "$APP_DIR"
+
+          rm -rf "$DIST_DIR" "$DMG_STAGE"
+          mkdir -p "$DIST_DIR" "$DMG_STAGE"
+
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$DIST_DIR/JellyRust-macOS-arm64.zip"
+
+          cp -R "$APP_DIR" "$DMG_STAGE/JellyRust.app"
+          ln -s /Applications "$DMG_STAGE/Applications"
+          hdiutil create -volname "JellyRust" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DIST_DIR/JellyRust-macOS-arm64.dmg"
+
+          (cd "$DIST_DIR" && shasum -a 256 JellyRust-macOS-arm64.dmg JellyRust-macOS-arm64.zip > JellyRust-macOS-SHA256SUMS.txt)
+          ls -lh "$DIST_DIR"
+          cat "$DIST_DIR/JellyRust-macOS-SHA256SUMS.txt"
+
+      - name: Upload Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-client-arm64
+          path: ${{ runner.temp }}/dist-macos/*
+
+      - name: Publish macOS Assets to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.release_tag }}"
+          if [[ -z "$TAG" ]]; then
+            TAG="v0.1.0"
+          fi
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --title "JellyRust $TAG — Server (Armbian STB) & Client Apps" \
+              --notes "Precompiled JellyRust Server and native client builds."
+          fi
+
+          gh release upload "$TAG" \
+            "$RUNNER_TEMP/dist-macos/JellyRust-macOS-arm64.dmg" \
+            "$RUNNER_TEMP/dist-macos/JellyRust-macOS-arm64.zip" \
+            "$RUNNER_TEMP/dist-macos/JellyRust-macOS-SHA256SUMS.txt" \
+            --clobber
