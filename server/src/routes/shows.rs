@@ -47,15 +47,15 @@ fn map_series_row(row: SeriesRow) -> SeriesDto {
         season_count,
         episode_count,
     ) = row;
-    let has_poster = poster_path.is_some() || remote_poster_url.is_some();
-    let poster_url = if has_poster {
-        Some(format!("/Shows/{id}/Images/Primary"))
-    } else {
-        None
-    };
     let updated_at = DateTime::parse_from_rfc3339(&updated_at_str)
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now());
+    let has_poster = poster_path.is_some() || remote_poster_url.is_some();
+    let poster_url = if has_poster {
+        Some(format!("/Shows/{id}/Images/Primary?v={}", updated_at.timestamp()))
+    } else {
+        None
+    };
 
     SeriesDto {
         id,

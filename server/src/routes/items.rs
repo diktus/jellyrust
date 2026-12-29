@@ -47,6 +47,7 @@ struct MediaRow {
     playback_position_secs: f64,
     played: i64,
     preferred_subtitle: Option<String>,
+    series_updated_at: Option<String>,
 }
 
 const SELECT_MEDIA_COLUMNS: &str = r#"
@@ -56,9 +57,11 @@ const SELECT_MEDIA_COLUMNS: &str = r#"
            m.overview, m.poster_path, m.remote_poster_url,
            COALESCE(p.position_secs, 0.0) AS playback_position_secs,
            COALESCE(p.played, 0) AS played,
-           p.preferred_subtitle AS preferred_subtitle
+           p.preferred_subtitle AS preferred_subtitle,
+           s.updated_at AS series_updated_at
     FROM media_items m
     LEFT JOIN playback_progress p ON p.item_id = m.id AND p.user_id = ?
+    LEFT JOIN series s ON s.id = m.series_id
 "#;
 
 async fn load_subtitles(pool: &SqlitePool, item_id: &str) -> AppResult<Vec<SubtitleTrackDto>> {
@@ -95,12 +98,19 @@ async fn map_media_row(pool: &SqlitePool, row: MediaRow) -> AppResult<MediaItemD
     let updated_at = DateTime::parse_from_rfc3339(&row.updated_at)
         .map(|d| d.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now());
+    let ver = updated_at.timestamp();
 
     let has_poster = row.poster_path.is_some() || row.remote_poster_url.is_some();
     let poster_url = if has_poster {
-        Some(format!("/Items/{}/Images/Primary", row.id))
+        Some(format!("/Items/{}/Images/Primary?v={ver}", row.id))
     } else if let Some(sid) = &row.series_id {
-        Some(format!("/Shows/{sid}/Images/Primary"))
+        let s_ver = row
+            .series_updated_at
+            .as_deref()
+            .and_then(|ts| DateTime::parse_from_rfc3339(ts).ok())
+            .map(|d| d.timestamp())
+            .unwrap_or(ver);
+        Some(format!("/Shows/{sid}/Images/Primary?v={s_ver}"))
     } else {
         None
     };

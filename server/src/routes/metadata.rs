@@ -787,7 +787,8 @@ async fn apply_item_metadata(
         }
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now_dt = Utc::now();
+    let now = now_dt.to_rfc3339();
     sqlx::query(
         r#"
         UPDATE media_items
@@ -833,7 +834,7 @@ async fn apply_item_metadata(
         id: item_id.to_string(),
         title: final_title,
         overview: final_overview,
-        poster_url: Some(format!("/Items/{item_id}/Images/Primary")),
+        poster_url: Some(format!("/Items/{item_id}/Images/Primary?v={}", now_dt.timestamp())),
         poster_cached_locally: local_poster_path.is_some(),
         nfo_cached_locally: nfo_cached,
         nfo_download_url: format!("/Items/{item_id}/Metadata/Nfo"),
@@ -892,7 +893,8 @@ async fn apply_series_metadata(
         }
     }
 
-    let now = Utc::now().to_rfc3339();
+    let now_dt = Utc::now();
+    let now = now_dt.to_rfc3339();
     sqlx::query(
         r#"
         UPDATE series
@@ -945,7 +947,7 @@ async fn apply_series_metadata(
         id: series_id.to_string(),
         title: final_title,
         overview: final_overview,
-        poster_url: Some(format!("/Shows/{series_id}/Images/Primary")),
+        poster_url: Some(format!("/Shows/{series_id}/Images/Primary?v={}", now_dt.timestamp())),
         poster_cached_locally: local_poster_path.is_some(),
         nfo_cached_locally: nfo_cached,
         nfo_download_url: format!("/Shows/{series_id}/Metadata/Nfo"),

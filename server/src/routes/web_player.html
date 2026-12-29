@@ -1645,7 +1645,7 @@
     function withToken(url) {
       if (!url) return "";
       const sep = url.includes("?") ? "&" : "?";
-      const bust = url.includes("/Images/Primary") ? `&v=${state.imgBust}` : "";
+      const bust = url.includes("/Images/Primary") ? `&b=${state.imgBust}` : "";
       return `${url}${sep}token=${encodeURIComponent(state.token)}${bust}`;
     }
 

@@ -164,18 +164,22 @@ pub async fn refresh_item_artwork(
         .map(|p| p.to_string_lossy().to_string());
     let cached_locally = local_str.is_some();
 
+    let now = chrono::Utc::now();
+    let now_str = now.to_rfc3339();
     sqlx::query(
         r#"
         UPDATE media_items
         SET poster_path = COALESCE(?, poster_path),
             remote_poster_url = COALESCE(?, remote_poster_url),
-            overview = COALESCE(?, overview)
+            overview = COALESCE(?, overview),
+            updated_at = ?
         WHERE id = ?
         "#,
     )
     .bind(&local_str)
     .bind(&art.remote_url)
     .bind(&art.overview)
+    .bind(&now_str)
     .bind(&item_id)
     .execute(&state.pool)
     .await?;
@@ -183,7 +187,7 @@ pub async fn refresh_item_artwork(
     Ok(Json(ArtworkRefreshResult {
         target_id: item_id.clone(),
         source: art.source,
-        poster_url: Some(format!("/Items/{item_id}/Images/Primary")),
+        poster_url: Some(format!("/Items/{item_id}/Images/Primary?v={}", now.timestamp())),
         overview: art.overview,
         cached_locally,
     }))
@@ -275,18 +279,22 @@ pub async fn refresh_series_artwork(
         .map(|p| p.to_string_lossy().to_string());
     let cached_locally = local_str.is_some();
 
+    let now = chrono::Utc::now();
+    let now_str = now.to_rfc3339();
     sqlx::query(
         r#"
         UPDATE series
         SET poster_path = COALESCE(?, poster_path),
             remote_poster_url = COALESCE(?, remote_poster_url),
-            overview = COALESCE(?, overview)
+            overview = COALESCE(?, overview),
+            updated_at = ?
         WHERE id = ?
         "#,
     )
     .bind(&local_str)
     .bind(&art.remote_url)
     .bind(&art.overview)
+    .bind(&now_str)
     .bind(&series_id)
     .execute(&state.pool)
     .await?;
@@ -294,7 +302,7 @@ pub async fn refresh_series_artwork(
     Ok(Json(ArtworkRefreshResult {
         target_id: series_id.clone(),
         source: art.source,
-        poster_url: Some(format!("/Shows/{series_id}/Images/Primary")),
+        poster_url: Some(format!("/Shows/{series_id}/Images/Primary?v={}", now.timestamp())),
         overview: art.overview,
         cached_locally,
     }))
