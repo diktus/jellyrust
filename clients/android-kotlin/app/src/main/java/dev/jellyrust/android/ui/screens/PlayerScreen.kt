@@ -140,10 +140,12 @@ fun PlayerScreen(
     onUpdateAutoPip: (Boolean, Rational) -> Unit,
     onPlayNext: (MediaItemDto, List<MediaItemDto>) -> Unit,
     onClose: () -> Unit,
+    liveStreamUrl: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val isLiveStream = !liveStreamUrl.isNullOrBlank()
     // Always default to Direct Play when STB transcoding is disabled (avoids 501 on .mkv/.avi).
     var streamMode by remember(item.id) { mutableStateOf(StreamMode.DIRECT) }
     var showCodecPanel by remember(item.id) { mutableStateOf(false) }
@@ -248,7 +250,7 @@ fun PlayerScreen(
         val ready = currentReady
         val pos = manager.currentPositionSeconds()
         val dur = effectiveDurationSeconds(target)
-        val shouldReport = !currentReportedStop && (ended || (ready && pos > 1.0))
+        val shouldReport = !isLiveStream && !currentReportedStop && (ended || (ready && pos > 1.0))
         if (shouldReport) {
             hasReportedStop = true
         }
@@ -306,7 +308,12 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(item.id, streamMode) {
+    LaunchedEffect(item.id, liveStreamUrl, streamMode) {
+        if (!liveStreamUrl.isNullOrBlank()) {
+            activeItem = item
+            manager.loadLiveStream(liveStreamUrl)
+            return@LaunchedEffect
+        }
         // Fetch fresh item state from server so resume position & latest subtitles reflect other devices
         val freshItem = withContext(Dispatchers.IO) {
             runCatching { repository.getItem(item.id) }.getOrNull()
@@ -321,7 +328,7 @@ fun PlayerScreen(
     }
 
     // Listen for playback end, pause, track/codec changes, and live video size from ExoPlayer
-    DisposableEffect(item.id, nextQueue) {
+    DisposableEffect(item.id, nextQueue, isLiveStream) {
         fun refreshLiveFormats() {
             val vf = manager.exoPlayer.videoFormat
             val af = manager.exoPlayer.audioFormat
@@ -367,7 +374,7 @@ fun PlayerScreen(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (!isPlaying && hasMediaReady && !playbackEnded && !hasReportedStop) {
+                if (!isLiveStream && !isPlaying && hasMediaReady && !playbackEnded && !hasReportedStop) {
                     val pos = manager.currentPositionSeconds()
                     if (pos > 1.0) {
                         val itemId = item.id
@@ -382,7 +389,7 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     hasMediaReady = true
                     refreshLiveFormats()
-                } else if (playbackState == Player.STATE_ENDED) {
+                } else if (playbackState == Player.STATE_ENDED && !isLiveStream) {
                     playbackEnded = true
                     hasReportedStop = true
                     val pos = maxOf(manager.currentPositionSeconds(), effectiveDurationSeconds(item))
@@ -403,10 +410,10 @@ fun PlayerScreen(
     }
 
     // Sync progress immediately when app goes to background / screen locks (ON_PAUSE / ON_STOP)
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, isLiveStream) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
-                if (!currentReportedStop && currentReady && !currentEnded) {
+                if (!isLiveStream && !currentReportedStop && currentReady && !currentEnded) {
                     val pos = manager.currentPositionSeconds()
                     if (pos > 1.0) {
                         val itemId = currentItem.id
@@ -424,7 +431,8 @@ fun PlayerScreen(
     }
 
     // Periodically sync playback progress back to the Rust server every 5 seconds.
-    LaunchedEffect(item.id) {
+    LaunchedEffect(item.id, isLiveStream) {
+        if (isLiveStream) return@LaunchedEffect
         while (true) {
             delay(5_000)
             if (hasMediaReady && manager.exoPlayer.isPlaying) {
@@ -447,7 +455,7 @@ fun PlayerScreen(
             val ready = currentReady
             val pos = manager.currentPositionSeconds()
             val dur = effectiveDurationSeconds(target)
-            if (!currentReportedStop && (ended || (ready && pos > 1.0))) {
+            if (!isLiveStream && !currentReportedStop && (ended || (ready && pos > 1.0))) {
                 val finalPos = if (ended) maxOf(pos, dur) else pos
                 CoroutineScope(Dispatchers.IO).launch {
                     runCatching {

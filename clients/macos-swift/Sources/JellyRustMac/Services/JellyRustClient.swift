@@ -144,6 +144,36 @@ actor JellyRustClient {
         return try await send(req)
     }
 
+    func listIptvChannels(
+        libraryId: String? = nil,
+        category: String? = nil,
+        country: String? = nil,
+        search: String? = nil,
+        limit: Int = 120,
+        offset: Int = 0
+    ) async throws -> IptvChannelsResponse {
+        var comps = URLComponents(string: "\(baseURL)/Iptv/Channels")
+        var query: [URLQueryItem] = [
+            .init(name: "limit", value: String(limit)),
+            .init(name: "offset", value: String(offset)),
+        ]
+        if let libraryId, !libraryId.isEmpty { query.append(.init(name: "library_id", value: libraryId)) }
+        if let category, !category.isEmpty { query.append(.init(name: "category", value: category)) }
+        if let country, !country.isEmpty { query.append(.init(name: "country", value: country)) }
+        if let search, !search.trimmingCharacters(in: .whitespaces).isEmpty {
+            query.append(.init(name: "search", value: search.trimmingCharacters(in: .whitespaces)))
+        }
+        comps?.queryItems = query
+        guard let url = comps?.url else { throw JellyRustAPIError.invalidURL }
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        if let token {
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
+        }
+        return try await send(req)
+    }
+
     func refreshItemArtwork(itemId: String) async throws -> ArtworkRefreshResult {
         let req = try makeRequest(path: "/Items/\(itemId)/Images/Refresh", method: "POST")
         return try await send(req)

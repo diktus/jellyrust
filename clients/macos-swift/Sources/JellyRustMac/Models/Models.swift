@@ -269,11 +269,107 @@ struct SubtitlePreferenceRequest: Codable, Sendable {
     }
 }
 
+struct IptvCategoryDto: Codable, Identifiable, Hashable, Sendable {
+    let name: String
+    let count: Int
+
+    var id: String { name }
+}
+
+struct IptvChannelDto: Codable, Identifiable, Hashable, Sendable {
+    let id: String
+    let libraryId: String
+    let name: String
+    let streamUrl: String
+    let category: String
+    let logoUrl: String?
+    let tvgId: String?
+    let country: String?
+    let language: String?
+    let updatedAt: String
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, category, country, language
+        case libraryId = "library_id"
+        case streamUrl = "stream_url"
+        case logoUrl = "logo_url"
+        case tvgId = "tvg_id"
+        case updatedAt = "updated_at"
+    }
+}
+
+struct IptvChannelsResponse: Codable, Sendable {
+    let channels: [IptvChannelDto]
+    let totalCount: Int
+    let categories: [IptvCategoryDto]
+    let countries: [IptvCategoryDto]
+
+    enum CodingKeys: String, CodingKey {
+        case channels, categories, countries
+        case totalCount = "total_count"
+    }
+}
+
 struct PlaybackRequest: Identifiable, Sendable {
     let id = UUID()
     let item: MediaItemDto
     let resume: Bool
     let nextQueue: [MediaItemDto]
+    let liveStreamURL: URL?
+    let isLiveStream: Bool
+
+    init(
+        item: MediaItemDto,
+        resume: Bool,
+        nextQueue: [MediaItemDto] = [],
+        liveStreamURL: URL? = nil,
+        isLiveStream: Bool = false
+    ) {
+        self.item = item
+        self.resume = resume
+        self.nextQueue = nextQueue
+        self.liveStreamURL = liveStreamURL
+        self.isLiveStream = isLiveStream
+    }
+
+    static func liveChannel(_ ch: IptvChannelDto) -> PlaybackRequest? {
+        guard let url = URL(string: ch.streamUrl) else { return nil }
+        let subtitleTag = [ch.category, ch.country].compactMap { $0 }.joined(separator: " · ")
+        let pseudoItem = MediaItemDto(
+            id: "iptv-\(ch.id)",
+            libraryId: ch.libraryId,
+            title: ch.name,
+            kind: "video",
+            container: "hls",
+            sizeBytes: 0,
+            durationSecs: nil,
+            width: nil,
+            height: nil,
+            videoCodec: "LIVE TV",
+            audioCodec: subtitleTag.isEmpty ? "IPTV" : subtitleTag,
+            bitrate: nil,
+            subtitles: [],
+            playbackPositionSecs: 0,
+            played: false,
+            updatedAt: ch.updatedAt,
+            seriesId: nil,
+            seriesName: nil,
+            seasonNumber: nil,
+            episodeNumber: nil,
+            episodeTitle: nil,
+            overview: nil,
+            hasPoster: false,
+            posterUrl: nil,
+            preferredSubtitle: nil
+        )
+        return PlaybackRequest(
+            item: pseudoItem,
+            resume: false,
+            nextQueue: [],
+            liveStreamURL: url,
+            isLiveStream: true
+        )
+    }
 }
 
 enum StreamMode: String, CaseIterable, Identifiable {

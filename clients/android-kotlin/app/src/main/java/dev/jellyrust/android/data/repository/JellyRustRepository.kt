@@ -121,6 +121,22 @@ class JellyRustRepository(context: Context) {
     suspend fun getShowDetail(seriesId: String): SeriesDetailDto =
         requireNotNull(api).getShowDetail(seriesId)
 
+    suspend fun listIptvChannels(
+        libraryId: String? = null,
+        category: String? = null,
+        country: String? = null,
+        search: String? = null,
+        limit: Int = 120,
+        offset: Int = 0,
+    ) = requireNotNull(api).listIptvChannels(
+        libraryId = libraryId,
+        category = category,
+        country = country,
+        search = search,
+        limit = limit,
+        offset = offset,
+    )
+
     suspend fun refreshItemArtwork(itemId: String): ArtworkRefreshResult =
         requireNotNull(api).refreshItemArtwork(itemId)
 

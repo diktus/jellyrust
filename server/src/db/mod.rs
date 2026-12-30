@@ -198,6 +198,42 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
 
     ensure_column(pool, "playback_progress", "preferred_subtitle", "TEXT").await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS iptv_channels (
+            id TEXT PRIMARY KEY,
+            library_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            stream_url TEXT NOT NULL,
+            category TEXT NOT NULL DEFAULT 'General',
+            logo_url TEXT,
+            tvg_id TEXT,
+            country TEXT,
+            language TEXT,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_iptv_channels_lib_cat ON iptv_channels(library_id, category, name);",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_iptv_channels_cat ON iptv_channels(category, name);",
+    )
+    .execute(pool)
+    .await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_iptv_channels_country ON iptv_channels(country, name);",
+    )
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 

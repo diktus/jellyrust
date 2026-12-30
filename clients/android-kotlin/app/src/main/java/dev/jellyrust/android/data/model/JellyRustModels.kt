@@ -184,5 +184,51 @@ data class SubtitlePreferenceResponse(
     @SerialName("preferred_subtitle") val preferredSubtitle: String? = null,
 )
 
+@Serializable
+data class IptvCategoryDto(
+    val name: String,
+    val count: Long = 0,
+)
+
+@Serializable
+data class IptvChannelDto(
+    val id: String,
+    @SerialName("library_id") val libraryId: String,
+    val name: String,
+    @SerialName("stream_url") val streamUrl: String,
+    val category: String,
+    @SerialName("logo_url") val logoUrl: String? = null,
+    @SerialName("tvg_id") val tvgId: String? = null,
+    val country: String? = null,
+    val language: String? = null,
+    @SerialName("updated_at") val updatedAt: String = "",
+) {
+    fun toLiveMediaItem(): MediaItemDto {
+        val metaTag = listOfNotNull(
+            category.takeIf { it.isNotBlank() },
+            country?.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        return MediaItemDto(
+            id = "iptv-$id",
+            libraryId = libraryId,
+            title = name,
+            kind = "video",
+            container = "hls",
+            sizeBytes = 0L,
+            videoCodec = "LIVE TV",
+            audioCodec = metaTag.ifEmpty { "IPTV" },
+            updatedAt = updatedAt,
+        )
+    }
+}
+
+@Serializable
+data class IptvChannelsResponse(
+    val channels: List<IptvChannelDto> = emptyList(),
+    @SerialName("total_count") val totalCount: Long = 0,
+    val categories: List<IptvCategoryDto> = emptyList(),
+    val countries: List<IptvCategoryDto> = emptyList(),
+)
+
 enum class StreamMode { DIRECT, HLS }
 

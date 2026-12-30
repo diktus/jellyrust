@@ -3,6 +3,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod gdrive;
+pub mod iptv;
 pub mod media;
 pub mod routes;
 pub mod scanner;

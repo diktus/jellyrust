@@ -5,6 +5,7 @@ enum SidebarSection: Hashable {
     case home
     case allLibraries
     case shows
+    case iptv
     case search
     case library(String)
 }
@@ -38,6 +39,14 @@ final class AppState {
     var resumeItems: [MediaItemDto] = []
     var items: [MediaItemDto] = []
     var searchQuery: String = ""
+    var iptvChannels: [IptvChannelDto] = []
+    var iptvCategories: [IptvCategoryDto] = []
+    var iptvCountries: [IptvCategoryDto] = []
+    var iptvTotalCount: Int = 0
+    var iptvSelectedCategory: String = ""
+    var iptvSelectedCountry: String = ""
+    var iptvSearchQuery: String = ""
+    var isLoadingIptv: Bool = false
     var activePlayback: PlaybackRequest? = nil
     var isPipMode: Bool = false
     var errorMessage: String? = nil
@@ -55,6 +64,21 @@ final class AppState {
     var selectedLibrary: LibraryDto? {
         guard let id = selectedLibraryId else { return nil }
         return libraries.first(where: { $0.id == id })
+    }
+
+    var isShowingIptv: Bool {
+        selectedSection == .iptv || selectedLibrary?.kind.lowercased() == "iptv"
+    }
+
+    var totalIptvCount: Int {
+        libraries.filter { $0.kind.lowercased() == "iptv" }.reduce(0) { $0 + $1.itemCount }
+    }
+
+    var activeIptvLibraryId: String? {
+        if let lib = selectedLibrary, lib.kind.lowercased() == "iptv" {
+            return lib.id
+        }
+        return libraries.first(where: { $0.kind.lowercased() == "iptv" })?.id
     }
 
     var showLibraryIds: Set<String> {
@@ -169,6 +193,10 @@ final class AppState {
         shows = []
         items = []
         resumeItems = []
+        iptvChannels = []
+        iptvCategories = []
+        iptvCountries = []
+        iptvTotalCount = 0
     }
 
     func refreshAll() async {
@@ -180,6 +208,18 @@ final class AppState {
 
         do {
             let freshLibraries = try await client.listLibraries()
+            let selectedIsIptv = selectedSection == .iptv
+                || freshLibraries.first(where: { $0.id == libId })?.kind.lowercased() == "iptv"
+
+            if selectedIsIptv {
+                guard gen == refreshGeneration else { return }
+                libraries = freshLibraries
+                errorMessage = nil
+                let targetIptvLib = freshLibraries.first(where: { $0.id == libId && $0.kind.lowercased() == "iptv" })?.id
+                await loadIptvChannels(libraryId: targetIptvLib, append: false)
+                return
+            }
+
             async let showsTask = client.listShows(libraryId: libId, search: query)
             async let resumeTask = client.getResumeItems()
             async let itemsTask = client.listItems(libraryId: libId, search: query)
@@ -202,10 +242,65 @@ final class AppState {
         }
     }
 
+    func loadIptvChannels(libraryId: String? = nil, append: Bool = false) async {
+        guard let client else { return }
+        isLoadingIptv = true
+        defer { isLoadingIptv = false }
+        let targetLib = libraryId ?? (selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil)
+        let offset = append ? iptvChannels.count : 0
+        do {
+            let resp = try await client.listIptvChannels(
+                libraryId: targetLib,
+                category: iptvSelectedCategory.isEmpty ? nil : iptvSelectedCategory,
+                country: iptvSelectedCountry.isEmpty ? nil : iptvSelectedCountry,
+                search: iptvSearchQuery.isEmpty ? nil : iptvSearchQuery,
+                limit: 120,
+                offset: offset
+            )
+            if append {
+                iptvChannels.append(contentsOf: resp.channels)
+            } else {
+                iptvChannels = resp.channels
+            }
+            iptvTotalCount = resp.totalCount
+            iptvCategories = resp.categories
+            if !resp.countries.isEmpty {
+                iptvCountries = resp.countries
+            }
+            errorMessage = nil
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func startIptvPlayback(_ channel: IptvChannelDto) {
+        if let req = PlaybackRequest.liveChannel(channel) {
+            activePlayback = req
+        } else {
+            errorMessage = "URL stream channel IPTV tidak valid."
+        }
+    }
+
+    func scanActiveIptvLibrary() async {
+        guard let client, let libId = activeIptvLibraryId else { return }
+        statusMessage = "Mengunduh & memperbarui daftar channel IPTV..."
+        do {
+            try await client.scanLibrary(id: libId)
+            await refreshAll()
+            statusMessage = "Daftar channel IPTV diperbarui (\(iptvTotalCount) channel)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func refreshCatalogManually() async {
         await refreshAll()
         if errorMessage == nil {
-            statusMessage = "Katalog diperbarui · \(movieItems.count) film, \(scopedShows.count) serial."
+            if isShowingIptv {
+                statusMessage = "IPTV diperbarui · \(iptvTotalCount) channel tersedia."
+            } else {
+                statusMessage = "Katalog diperbarui · \(movieItems.count) film, \(scopedShows.count) serial."
+            }
         }
     }
 

@@ -102,6 +102,28 @@ class MediaPlayerManager(
         exoPlayer.playWhenReady = true
     }
 
+    fun loadLiveStream(streamUrl: String) {
+        loadedExternalSubIds = emptyList()
+        pendingPreferredSubtitle = null
+        preferredSubtitleApplied = true
+
+        val mediaItemBuilder = MediaItem.Builder().setUri(streamUrl)
+        val lower = streamUrl.lowercase(Locale.ROOT)
+        if (lower.contains(".m3u8") || lower.contains("m3u8")) {
+            mediaItemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+
+        val paramsBuilder = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        exoPlayer.trackSelectionParameters = paramsBuilder.build()
+
+        exoPlayer.setMediaItem(mediaItemBuilder.build())
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
     /**
      * Forces selection of the saved subtitle track once ExoPlayer finishes discovering tracks
      * (ensuring external WebVTT overrides default embedded MKV subtitle tracks).

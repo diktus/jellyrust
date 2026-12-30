@@ -7,6 +7,10 @@ struct LibraryView: View {
         GridItem(.adaptive(minimum: 150, maximum: 180), spacing: 16),
     ]
 
+    private let iptvGridColumns = [
+        GridItem(.adaptive(minimum: 220, maximum: 290), spacing: 14),
+    ]
+
     var body: some View {
         @Bindable var bindableState = state
 
@@ -19,6 +23,16 @@ struct LibraryView: View {
                         .tag(SidebarSection.allLibraries)
                     Label("Serial TV", systemImage: "tv.fill")
                         .tag(SidebarSection.shows)
+                    HStack {
+                        Label("Live TV (IPTV)", systemImage: "dot.radiowaves.left.and.right")
+                        Spacer()
+                        if state.totalIptvCount > 0 {
+                            Text("\(state.totalIptvCount)")
+                                .foregroundStyle(CinemaColors.textMuted)
+                                .font(.caption)
+                        }
+                    }
+                    .tag(SidebarSection.iptv)
                     Label("Cari", systemImage: "magnifyingglass")
                         .tag(SidebarSection.search)
                 }
@@ -28,7 +42,7 @@ struct LibraryView: View {
                         HStack {
                             Label(
                                 lib.name,
-                                systemImage: lib.kind == "shows" ? "tv" : lib.kind == "movies" ? "film" : "folder"
+                                systemImage: lib.kind == "shows" ? "tv" : lib.kind == "movies" ? "film" : lib.kind == "iptv" ? "dot.radiowaves.left.and.right" : "folder"
                             )
                             Spacer()
                             Text("\(lib.itemCount)")
@@ -78,7 +92,7 @@ struct LibraryView: View {
                 }
                 if state.selectedLibraryId != nil && state.user?.isAdmin == true {
                     ToolbarItem {
-                        Button("Scan Folder") {
+                        Button(state.isShowingIptv ? "Update Channel" : "Scan Folder") {
                             Task { await state.scanSelectedLibrary() }
                         }
                     }
@@ -130,10 +144,16 @@ struct LibraryView: View {
                     homeCinemaSection
                 case .shows:
                     showsGridSection
+                case .iptv:
+                    iptvSection
                 case .search:
                     searchSection
                 case .allLibraries, .library:
-                    libraryGridSection
+                    if state.isShowingIptv {
+                        iptvSection
+                    } else {
+                        libraryGridSection
+                    }
                 }
             }
             .padding(24)
@@ -166,6 +186,45 @@ struct LibraryView: View {
                     }
                 }
             }
+        }
+
+        if state.totalIptvCount > 0 {
+            Button {
+                state.selectedSection = .iptv
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        Circle()
+                            .fill(Color.red.opacity(0.18))
+                            .frame(width: 42, height: 42)
+                        Image(systemName: "dot.radiowaves.left.and.right")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(Color.red)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text("LIVE TV (IPTV)")
+                                .font(.caption.bold())
+                                .foregroundStyle(Color.red)
+                            Text("· \(state.totalIptvCount) Channel")
+                                .font(.caption.bold())
+                                .foregroundStyle(CinemaColors.accentCyanBright)
+                        }
+                        Text("Tonton siaran TV langsung dengan filter kategori & negara")
+                            .font(.subheadline.bold())
+                            .foregroundStyle(CinemaColors.textPrimary)
+                    }
+                    Spacer()
+                    Label("Buka Live TV", systemImage: "chevron.right")
+                        .font(.caption.bold())
+                        .foregroundStyle(CinemaColors.accentCyanBright)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+                .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(CinemaColors.border, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
         }
 
         if !state.shows.isEmpty {
@@ -365,6 +424,212 @@ struct LibraryView: View {
                 }
             }
         }
+    }
+
+    // MARK: - Live TV (IPTV) Section
+    @ViewBuilder
+    private var iptvSection: some View {
+        @Bindable var bindableState = state
+        let titleText = state.selectedLibrary?.kind.lowercased() == "iptv"
+            ? (state.selectedLibrary?.name ?? "Live TV (IPTV)")
+            : "Live TV (IPTV)"
+
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .center, spacing: 12) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(Color.red)
+                        .frame(width: 10, height: 10)
+                    Text("\(titleText) (\(state.iptvTotalCount))")
+                        .font(.title.bold())
+                        .foregroundStyle(CinemaColors.textPrimary)
+                }
+                Spacer()
+                if state.user?.isAdmin == true && state.activeIptvLibraryId != nil {
+                    Button {
+                        Task { await state.scanActiveIptvLibrary() }
+                    } label: {
+                        Label("Update Channel", systemImage: "arrow.triangle.2.circlepath")
+                            .font(.caption.bold())
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+
+            // Search + Country filter bar
+            HStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(CinemaColors.textMuted)
+                    TextField("Cari nama channel TV (mis. RCTI, CNN, HBO, Sports)...", text: $bindableState.iptvSearchQuery)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(CinemaColors.textPrimary)
+                        .onSubmit {
+                            Task { await state.loadIptvChannels(append: false) }
+                        }
+                    if !state.iptvSearchQuery.isEmpty {
+                        Button {
+                            state.iptvSearchQuery = ""
+                            Task { await state.loadIptvChannels(append: false) }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(CinemaColors.textMuted)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(CinemaColors.border, lineWidth: 1))
+
+                if !state.iptvCountries.isEmpty {
+                    Menu {
+                        Button {
+                            state.iptvSelectedCountry = ""
+                            Task { await state.loadIptvChannels(append: false) }
+                        } label: {
+                            Text(state.iptvSelectedCountry.isEmpty ? "✓ Semua Negara" : "Semua Negara")
+                        }
+                        Divider()
+                        ForEach(state.iptvCountries.prefix(80)) { country in
+                            Button {
+                                state.iptvSelectedCountry = country.name
+                                Task { await state.loadIptvChannels(append: false) }
+                            } label: {
+                                Text("\(country.name) (\(country.count))")
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "globe")
+                            Text(state.iptvSelectedCountry.isEmpty ? "Semua Negara" : "Negara: \(state.iptvSelectedCountry)")
+                                .font(.caption.bold())
+                            Image(systemName: "chevron.down")
+                                .font(.caption2)
+                        }
+                        .foregroundStyle(CinemaColors.textPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(CinemaColors.border, lineWidth: 1))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+            }
+            .task(id: state.iptvSearchQuery) {
+                try? await Task.sleep(for: .milliseconds(300))
+                guard !Task.isCancelled else { return }
+                await state.loadIptvChannels(append: false)
+            }
+
+            // Category Filter Chips
+            if !state.iptvCategories.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        iptvCategoryChip(title: "Semua Kategori", count: nil, isSelected: state.iptvSelectedCategory.isEmpty) {
+                            state.iptvSelectedCategory = ""
+                            Task { await state.loadIptvChannels(append: false) }
+                        }
+                        ForEach(state.iptvCategories) { cat in
+                            iptvCategoryChip(
+                                title: cat.name,
+                                count: cat.count,
+                                isSelected: state.iptvSelectedCategory.caseInsensitiveCompare(cat.name) == .orderedSame
+                            ) {
+                                state.iptvSelectedCategory = cat.name
+                                Task { await state.loadIptvChannels(append: false) }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
+            // Channel Grid
+            if state.isLoadingIptv && state.iptvChannels.isEmpty {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Memuat daftar channel Live TV...")
+                        .foregroundStyle(CinemaColors.textSecondary)
+                }
+                .padding(.vertical, 28)
+            } else if state.iptvChannels.isEmpty {
+                ContentUnavailableView(
+                    "Belum ada channel IPTV",
+                    systemImage: "dot.radiowaves.left.and.right",
+                    description: Text("Klik Update Channel atau tambahkan playlist M3U di Panel Admin.")
+                )
+            } else {
+                LazyVGrid(columns: iptvGridColumns, spacing: 14) {
+                    ForEach(state.iptvChannels) { channel in
+                        IptvChannelCardView(channel: channel) {
+                            state.startIptvPlayback(channel)
+                        }
+                    }
+                }
+
+                if state.iptvChannels.count < state.iptvTotalCount {
+                    HStack {
+                        Spacer()
+                        Button {
+                            Task { await state.loadIptvChannels(append: true) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if state.isLoadingIptv {
+                                    ProgressView().controlSize(.small)
+                                }
+                                Text("Muat Lebih Banyak (\(state.iptvChannels.count) / \(state.iptvTotalCount))")
+                                    .font(.subheadline.bold())
+                            }
+                            .foregroundStyle(CinemaColors.textPrimary)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(CinemaColors.elevated, in: RoundedRectangle(cornerRadius: 10))
+                            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(CinemaColors.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(state.isLoadingIptv)
+                        Spacer()
+                    }
+                    .padding(.top, 8)
+                }
+            }
+        }
+    }
+
+    private func iptvCategoryChip(
+        title: String,
+        count: Int?,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.caption.bold())
+                if let count {
+                    Text("\(count)")
+                        .font(.caption2.bold())
+                        .opacity(isSelected ? 0.9 : 0.7)
+                }
+            }
+            .foregroundStyle(isSelected ? CinemaColors.playWhiteInk : CinemaColors.textPrimary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                isSelected ? CinemaColors.accentCyanBright : CinemaColors.card,
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    isSelected ? CinemaColors.accentCyanBright : CinemaColors.border,
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(.plain)
     }
 
     // MARK: - Series Detail & Seasons
@@ -804,3 +1069,90 @@ private struct EpisodeRowView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(CinemaColors.border, lineWidth: 1))
     }
 }
+
+private struct IptvChannelCardView: View {
+    let channel: IptvChannelDto
+    let onPlay: () -> Void
+
+    private var initials: String {
+        let trimmed = channel.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "TV" }
+        return String(trimmed.prefix(3)).uppercased()
+    }
+
+    var body: some View {
+        Button(action: onPlay) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(
+                            LinearGradient(
+                                colors: CinemaFormat.fallbackGradient(for: channel.name),
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    if let raw = channel.logoUrl, let url = URL(string: raw) {
+                        AsyncImage(url: url) { phase in
+                            switch phase {
+                            case let .success(image):
+                                image
+                                    .resizable()
+                                    .aspectRatio(contentMode: .fit)
+                                    .padding(6)
+                            default:
+                                Text(initials)
+                                    .font(.system(size: 13, weight: .heavy))
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                        }
+                    } else {
+                        Text(initials)
+                            .font(.system(size: 13, weight: .heavy))
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                }
+                .frame(width: 58, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(CinemaColors.border, lineWidth: 1))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(channel.name)
+                        .font(.subheadline.bold())
+                        .foregroundStyle(CinemaColors.textPrimary)
+                        .lineLimit(1)
+
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Circle()
+                                .fill(Color.red)
+                                .frame(width: 6, height: 6)
+                            Text("LIVE")
+                                .font(.system(size: 9, weight: .heavy))
+                                .foregroundStyle(Color.red)
+                        }
+                        Text(channel.category)
+                            .font(.caption2.bold())
+                            .foregroundStyle(CinemaColors.accentCyanBright)
+                            .lineLimit(1)
+                        if let country = channel.country, !country.isEmpty {
+                            Text("· \(country)")
+                                .font(.caption2)
+                                .foregroundStyle(CinemaColors.textMuted)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "play.circle.fill")
+                    .font(.system(size: 22))
+                    .foregroundStyle(CinemaColors.accentCyanBright.opacity(0.9))
+            }
+            .padding(10)
+            .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 12))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(CinemaColors.border, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+}
+

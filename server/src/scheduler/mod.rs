@@ -255,10 +255,13 @@ impl ScanScheduler {
         }
 
         let mut gdrive_libs = Vec::new();
+        let mut iptv_libs = Vec::new();
         let mut local_libs = Vec::new();
         for (id, name, path, kind_str) in libs {
             let kind = LibraryKind::from_str_lossy(&kind_str);
-            if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
+            if kind == LibraryKind::Iptv || crate::iptv::is_iptv_source(&path) {
+                iptv_libs.push((id, name, path));
+            } else if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
                 gdrive_libs.push((id, name, folder_id, kind));
             } else {
                 local_libs.push((id, name, PathBuf::from(path), kind));
@@ -363,7 +366,28 @@ impl ScanScheduler {
             }
         }
 
-        // 2. Local folder change detection via lightweight recursive fingerprint
+        // 2. IPTV M3U playlist change detection via conditional ETag/Last-Modified/hash check
+        for (lib_id, lib_name, source) in &iptv_libs {
+            match crate::iptv::check_and_scan_iptv_library(&self.pool, lib_id, source, force).await {
+                Ok((true, rep)) => {
+                    total_scanned_libs += 1;
+                    total_added += rep.added_items;
+                    total_updated += rep.updated_items;
+                    scanned_names.push(format!("{lib_name} ({} ch)", rep.scanned_files));
+                }
+                Ok((false, _)) => {}
+                Err(err) => {
+                    tracing::warn!(
+                        library = %lib_name,
+                        error = %err,
+                        "Auto-scan failed for IPTV library"
+                    );
+                    notes.push(format!("IPTV {lib_name} gagal cek: {err}"));
+                }
+            }
+        }
+
+        // 3. Local folder change detection via lightweight recursive fingerprint
         for (lib_id, lib_name, root_path, _kind) in &local_libs {
             let path_clone = root_path.clone();
             let fp = tokio::task::spawn_blocking(move || compute_dir_fingerprint(&path_clone))
@@ -426,7 +450,7 @@ impl ScanScheduler {
         } else if !notes.is_empty() {
             notes.join(" · ")
         } else {
-            "Tidak ada perubahan file/folder baru".into()
+            "Tidak ada perubahan file/folder/channel baru".into()
         };
 
         tracing::info!(

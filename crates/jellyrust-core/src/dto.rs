@@ -86,6 +86,7 @@ pub enum LibraryKind {
     Shows,
     Music,
     Mixed,
+    Iptv,
 }
 
 impl LibraryKind {
@@ -95,6 +96,7 @@ impl LibraryKind {
             Self::Shows => "shows",
             Self::Music => "music",
             Self::Mixed => "mixed",
+            Self::Iptv => "iptv",
         }
     }
 
@@ -103,6 +105,7 @@ impl LibraryKind {
             "movies" => Self::Movies,
             "shows" | "tvshows" => Self::Shows,
             "music" => Self::Music,
+            "iptv" | "livetv" | "tv" => Self::Iptv,
             _ => Self::Mixed,
         }
     }
@@ -329,5 +332,39 @@ pub struct GoogleDriveFolderDto {
     pub id: String,
     pub name: String,
     pub gdrive_uri: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IptvCategoryDto {
+    pub name: String,
+    pub count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IptvChannelDto {
+    pub id: String,
+    pub library_id: String,
+    pub name: String,
+    pub stream_url: String,
+    pub category: String,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default)]
+    pub tvg_id: Option<String>,
+    #[serde(default)]
+    pub country: Option<String>,
+    #[serde(default)]
+    pub language: Option<String>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IptvChannelsResponse {
+    pub channels: Vec<IptvChannelDto>,
+    pub total_count: i64,
+    #[serde(default)]
+    pub categories: Vec<IptvCategoryDto>,
+    #[serde(default)]
+    pub countries: Vec<IptvCategoryDto>,
 }
 

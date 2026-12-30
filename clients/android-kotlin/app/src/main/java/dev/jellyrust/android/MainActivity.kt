@@ -27,6 +27,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.jellyrust.android.data.model.IptvCategoryDto
+import dev.jellyrust.android.data.model.IptvChannelDto
 import dev.jellyrust.android.data.model.LibraryDto
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
@@ -142,6 +144,7 @@ private data class ActivePlayback(
     val item: MediaItemDto,
     val resume: Boolean,
     val queue: List<MediaItemDto> = emptyList(),
+    val liveStreamUrl: String? = null,
 )
 
 @Composable
@@ -176,6 +179,15 @@ private fun JellyRustAndroidApp(
     var searchItems by remember { mutableStateOf<List<MediaItemDto>>(emptyList()) }
     var searchShows by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
 
+    var iptvChannels by remember { mutableStateOf<List<IptvChannelDto>>(emptyList()) }
+    var iptvCategories by remember { mutableStateOf<List<IptvCategoryDto>>(emptyList()) }
+    var iptvCountries by remember { mutableStateOf<List<IptvCategoryDto>>(emptyList()) }
+    var iptvTotalCount by remember { mutableLongStateOf(0L) }
+    var iptvSelectedCategory by remember { mutableStateOf("") }
+    var iptvSelectedCountry by remember { mutableStateOf("") }
+    var iptvSearchQuery by remember { mutableStateOf("") }
+    var isLoadingIptv by remember { mutableStateOf(false) }
+
     var isScanning by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
@@ -184,6 +196,31 @@ private fun JellyRustAndroidApp(
         scope.launch {
             delay(3200)
             if (statusBanner == msg) statusBanner = null
+        }
+    }
+
+    fun loadIptvChannels(append: Boolean = false) {
+        scope.launch {
+            isLoadingIptv = true
+            runCatching {
+                val offset = if (append) iptvChannels.size else 0
+                val resp = repository.listIptvChannels(
+                    category = iptvSelectedCategory.takeIf { it.isNotBlank() },
+                    country = iptvSelectedCountry.takeIf { it.isNotBlank() },
+                    search = iptvSearchQuery.trim().takeIf { it.isNotBlank() },
+                    limit = 120,
+                    offset = offset,
+                )
+                iptvChannels = if (append) iptvChannels + resp.channels else resp.channels
+                iptvTotalCount = resp.totalCount
+                iptvCategories = resp.categories
+                if (resp.countries.isNotEmpty()) {
+                    iptvCountries = resp.countries
+                }
+            }.onFailure {
+                showBanner("Gagal memuat channel IPTV: ${it.localizedMessage ?: "error"}")
+            }
+            isLoadingIptv = false
         }
     }
 
@@ -244,6 +281,15 @@ private fun JellyRustAndroidApp(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
+    }
+
+    // Load & filter Live TV (IPTV) channels when Live TV tab or filters change
+    LaunchedEffect(activeTab, currentUser, iptvSelectedCategory, iptvSelectedCountry, iptvSearchQuery) {
+        if (currentUser == null || activeTab != MainTab.IPTV) return@LaunchedEffect
+        if (iptvSearchQuery.isNotBlank()) {
+            delay(280)
+        }
+        loadIptvChannels(append = false)
     }
 
     // Debounced live search
@@ -323,12 +369,16 @@ private fun JellyRustAndroidApp(
                 onClose = {
                     onSetFullscreen(false)
                     onUpdateAutoPip(false, Rational(16, 9))
+                    val wasLive = pb.liveStreamUrl != null
                     activePlayback = null
-                    refreshCatalog()
-                    detailItem?.let { current ->
-                        scope.launch { runCatching { detailItem = repository.getItem(current.id) } }
+                    if (!wasLive) {
+                        refreshCatalog()
+                        detailItem?.let { current ->
+                            scope.launch { runCatching { detailItem = repository.getItem(current.id) } }
+                        }
                     }
                 },
+                liveStreamUrl = pb.liveStreamUrl,
             )
         }
 
@@ -394,6 +444,14 @@ private fun JellyRustAndroidApp(
                 searchQuery = searchQuery,
                 searchItems = searchItems,
                 searchShows = searchShows,
+                iptvChannels = iptvChannels,
+                iptvCategories = iptvCategories,
+                iptvCountries = iptvCountries,
+                iptvTotalCount = iptvTotalCount,
+                iptvSelectedCategory = iptvSelectedCategory,
+                iptvSelectedCountry = iptvSelectedCountry,
+                iptvSearchQuery = iptvSearchQuery,
+                isLoadingIptv = isLoadingIptv,
                 isScanning = isScanning,
                 statusBanner = statusBanner,
                 posterUrlFor = { rel -> repository.buildPosterUrl(rel) },
@@ -411,6 +469,37 @@ private fun JellyRustAndroidApp(
                     activePlayback = ActivePlayback(item, resume = resume, queue = queue)
                 },
                 onSearchQueryChange = { q -> searchQuery = q },
+                onIptvCategoryChange = { cat -> iptvSelectedCategory = cat },
+                onIptvCountryChange = { country -> iptvSelectedCountry = country },
+                onIptvSearchChange = { q -> iptvSearchQuery = q },
+                onIptvLoadMore = { loadIptvChannels(append = true) },
+                onPlayIptvChannel = { ch ->
+                    activePlayback = ActivePlayback(
+                        item = ch.toLiveMediaItem(),
+                        resume = false,
+                        liveStreamUrl = ch.streamUrl,
+                    )
+                },
+                onScanIptv = {
+                    scope.launch {
+                        val iptvLib = libraries.firstOrNull { it.kind.equals("iptv", ignoreCase = true) }
+                        if (iptvLib == null) {
+                            showBanner("Belum ada library IPTV di server.")
+                            return@launch
+                        }
+                        isScanning = true
+                        showBanner("Memperbarui daftar channel IPTV...")
+                        runCatching {
+                            val rep = repository.scanLibrary(iptvLib.id)
+                            refreshCatalog()
+                            loadIptvChannels(append = false)
+                            showBanner("IPTV diperbarui: ${rep.scannedFiles} channel")
+                        }.onFailure {
+                            showBanner("Gagal update IPTV: ${it.localizedMessage}")
+                        }
+                        isScanning = false
+                    }
+                },
                 onScanAll = {
                     scope.launch {
                         isScanning = true
@@ -461,6 +550,10 @@ private fun JellyRustAndroidApp(
                     detailItem = null
                     activeSeriesDetail = null
                     activePlayback = null
+                    iptvChannels = emptyList()
+                    iptvCategories = emptyList()
+                    iptvCountries = emptyList()
+                    iptvTotalCount = 0L
                     activeTab = MainTab.HOME
                 },
             )

@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod gdrive;
 pub mod images;
+pub mod iptv;
 pub mod items;
 pub mod libraries;
 pub mod metadata;
@@ -85,7 +86,7 @@ pub fn build_router(state: AppState) -> Router {
             "/Shows/:id/Metadata/Nfo",
             get(metadata::download_series_nfo),
         )
-        // Libraries, Media Scanning & Auto-Scan Scheduler (Local + Native Google Drive)
+        // Libraries, Media Scanning & Auto-Scan Scheduler (Local + Native Google Drive + IPTV)
         .route(
             "/Libraries",
             get(libraries::list_libraries).post(libraries::create_library),
@@ -112,6 +113,12 @@ pub fn build_router(state: AppState) -> Router {
             "/Shows/:id/Seasons/:season_number/Episodes",
             get(shows::get_season_episodes),
         )
+        // Live TV / IPTV Channels, Categories & CORS-Safe Web Proxy
+        .route("/Iptv/Categories", get(iptv::list_categories))
+        .route("/Iptv/Channels", get(iptv::list_channels))
+        .route("/Iptv/Channels/:id", get(iptv::get_channel))
+        .route("/Iptv/Channels/:id/stream", get(iptv::proxy_channel_stream))
+        .route("/Iptv/Proxy", get(iptv::proxy_url))
         // Primary Artwork & Public Source Thumbnail Extraction
         .route(
             "/Items/:id/Images/Primary",

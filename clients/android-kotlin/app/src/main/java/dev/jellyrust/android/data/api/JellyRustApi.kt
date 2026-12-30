@@ -85,6 +85,16 @@ interface JellyRustApi {
         @Body request: SubtitlePreferenceRequest,
     ): SubtitlePreferenceResponse
 
+    @GET("Iptv/Channels")
+    suspend fun listIptvChannels(
+        @Query("library_id") libraryId: String? = null,
+        @Query("category") category: String? = null,
+        @Query("country") country: String? = null,
+        @Query("search") search: String? = null,
+        @Query("limit") limit: Int = 120,
+        @Query("offset") offset: Int = 0,
+    ): dev.jellyrust.android.data.model.IptvChannelsResponse
+
     @POST("Sessions/Playing/Progress")
     suspend fun reportProgress(@Body request: PlaybackProgressRequest): PlaybackProgressDto
 

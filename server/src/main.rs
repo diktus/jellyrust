@@ -28,6 +28,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let worker_threads = config.worker_threads;
         let db_conns = config.db_max_connections;
         let (app, state) = build_app(config).await?;
+        if let Err(err) = jellyrust_server::iptv::ensure_default_iptv_library(&state.pool).await {
+            tracing::warn!(error = %err, "Failed to seed default IPTV-Org library");
+        }
         let sched_status = state.scheduler.status().await;
         jellyrust_server::scheduler::ScanScheduler::spawn_background_loop(state.clone());
 

@@ -11,6 +11,7 @@ use crate::{
     auth::AuthUser,
     error::{AppError, AppResult},
     gdrive::{self, GDRIVE_PREFIX},
+    iptv,
     scanner,
     state::AppState,
 };
@@ -21,7 +22,12 @@ pub async fn list_libraries(
 ) -> AppResult<Json<Vec<LibraryDto>>> {
     let rows = sqlx::query_as::<_, (String, String, String, String, String, i64)>(
         r#"
-        SELECT l.id, l.name, l.path, l.kind, l.created_at, COUNT(m.id) AS item_count
+        SELECT l.id, l.name, l.path, l.kind, l.created_at,
+               CASE
+                   WHEN LOWER(l.kind) = 'iptv'
+                       THEN (SELECT COUNT(*) FROM iptv_channels c WHERE c.library_id = l.id)
+                   ELSE COUNT(m.id)
+               END AS item_count
         FROM libraries l
         LEFT JOIN media_items m ON m.library_id = l.id
         GROUP BY l.id
@@ -63,15 +69,35 @@ pub async fn create_library(
     }
 
     let trimmed_path = req.path.trim();
+    let mut effective_kind = req.kind;
 
-    // Support native Google Drive libraries (`gdrive://<folder_id>` or pasted Drive folder URL)
+    // Support native Google Drive libraries, IPTV M3U playlists (URL or local .m3u/.m3u8), or local directories
     let canonical = if let Some(folder_id) = gdrive::parse_gdrive_folder_id(trimmed_path) {
         format!("{GDRIVE_PREFIX}{folder_id}")
+    } else if req.kind == LibraryKind::Iptv || iptv::is_iptv_source(trimmed_path) {
+        effective_kind = LibraryKind::Iptv;
+        let lower = trimmed_path.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            trimmed_path.to_string()
+        } else {
+            let path_buf = PathBuf::from(trimmed_path);
+            if !path_buf.exists() || !path_buf.is_file() {
+                return Err(AppError::BadRequest(format!(
+                    "Playlist IPTV tidak ditemukan: {} (gunakan URL https://.../index.m3u atau path file .m3u lokal)",
+                    path_buf.display()
+                )));
+            }
+            path_buf
+                .canonicalize()
+                .unwrap_or(path_buf)
+                .to_string_lossy()
+                .to_string()
+        }
     } else {
         let path_buf = PathBuf::from(trimmed_path);
         if !path_buf.exists() || !path_buf.is_dir() {
             return Err(AppError::BadRequest(format!(
-                "Library path does not exist or is not a directory: {} (untuk Google Drive gunakan gdrive://<folder_id> atau URL folder Drive)",
+                "Library path does not exist or is not a directory: {} (untuk Google Drive gunakan gdrive://<folder_id>, untuk IPTV gunakan URL .m3u)",
                 path_buf.display()
             )));
         }
@@ -91,7 +117,7 @@ pub async fn create_library(
     .bind(&id)
     .bind(req.name.trim())
     .bind(&canonical)
-    .bind(req.kind.as_str())
+    .bind(effective_kind.as_str())
     .bind(now.to_rfc3339())
     .execute(&state.pool)
     .await
@@ -101,7 +127,7 @@ pub async fn create_library(
         id,
         name: req.name.trim().to_string(),
         path: canonical,
-        kind: req.kind,
+        kind: effective_kind,
         item_count: 0,
         created_at: now,
     }))
@@ -131,7 +157,11 @@ pub async fn scan_library_route(
     let scan_lock = state.scheduler.scan_lock();
     let _guard = scan_lock.lock().await;
 
-    let report = if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
+    let report = if lib_kind == LibraryKind::Iptv || iptv::is_iptv_source(&path) {
+        let (_changed, rep) =
+            iptv::check_and_scan_iptv_library(&state.pool, &id, &path, true).await?;
+        rep
+    } else if let Some(folder_id) = gdrive::parse_gdrive_folder_id(&path) {
         gdrive::scanner::scan_gdrive_library(
             &state.pool,
             &state.gdrive,
@@ -257,6 +287,18 @@ pub async fn delete_library(
         .await?
         .rows_affected();
 
+    let removed_channels = sqlx::query("DELETE FROM iptv_channels WHERE library_id = ?")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+
+    let sync_key = format!("iptv_sync:{id}");
+    sqlx::query("DELETE FROM server_meta WHERE key = ?")
+        .bind(&sync_key)
+        .execute(&mut *tx)
+        .await?;
+
     sqlx::query("DELETE FROM libraries WHERE id = ?")
         .bind(&id)
         .execute(&mut *tx)
@@ -271,6 +313,7 @@ pub async fn delete_library(
         "path": path,
         "removed_items": removed_items,
         "removed_series": removed_series,
+        "removed_channels": removed_channels,
     })))
 }
 

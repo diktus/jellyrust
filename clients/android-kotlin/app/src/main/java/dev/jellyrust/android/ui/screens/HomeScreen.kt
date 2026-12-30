@@ -2,6 +2,7 @@ package dev.jellyrust.android.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,7 +19,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tv
@@ -30,9 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import dev.jellyrust.android.data.model.IptvCategoryDto
+import dev.jellyrust.android.data.model.IptvChannelDto
 import dev.jellyrust.android.data.model.LibraryDto
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.SeriesDetailDto
@@ -43,7 +50,8 @@ import dev.jellyrust.android.ui.theme.CinemaColors
 enum class MainTab(val label: String) {
     HOME("Beranda"),
     LIBRARY("Pustaka"),
-    SHOWS("Serial TV"),
+    SHOWS("Serial"),
+    IPTV("Live TV"),
     SEARCH("Cari"),
 }
 
@@ -63,6 +71,14 @@ fun HomeScreen(
     searchQuery: String,
     searchItems: List<MediaItemDto>,
     searchShows: List<SeriesDto>,
+    iptvChannels: List<IptvChannelDto>,
+    iptvCategories: List<IptvCategoryDto>,
+    iptvCountries: List<IptvCategoryDto>,
+    iptvTotalCount: Long,
+    iptvSelectedCategory: String,
+    iptvSelectedCountry: String,
+    iptvSearchQuery: String,
+    isLoadingIptv: Boolean,
     isScanning: Boolean,
     statusBanner: String?,
     posterUrlFor: (String?) -> String?,
@@ -74,6 +90,12 @@ fun HomeScreen(
     onOpenItemDetail: (MediaItemDto) -> Unit,
     onPlayItem: (MediaItemDto, Boolean, List<MediaItemDto>) -> Unit,
     onSearchQueryChange: (String) -> Unit,
+    onIptvCategoryChange: (String) -> Unit,
+    onIptvCountryChange: (String) -> Unit,
+    onIptvSearchChange: (String) -> Unit,
+    onIptvLoadMore: () -> Unit,
+    onPlayIptvChannel: (IptvChannelDto) -> Unit,
+    onScanIptv: () -> Unit,
     onScanAll: () -> Unit,
     onScanLibrary: (String) -> Unit,
     onRefreshShowArtwork: (String) -> Unit,
@@ -90,28 +112,35 @@ fun HomeScreen(
                     selected = activeTab == MainTab.HOME,
                     onClick = { onSelectTab(MainTab.HOME) },
                     icon = { Icon(Icons.Rounded.Home, contentDescription = null) },
-                    label = { Text(MainTab.HOME.label) },
+                    label = { Text(MainTab.HOME.label, maxLines = 1) },
                     colors = navBarItemColors(),
                 )
                 NavigationBarItem(
                     selected = activeTab == MainTab.LIBRARY,
                     onClick = { onSelectTab(MainTab.LIBRARY) },
                     icon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
-                    label = { Text(MainTab.LIBRARY.label) },
+                    label = { Text(MainTab.LIBRARY.label, maxLines = 1) },
                     colors = navBarItemColors(),
                 )
                 NavigationBarItem(
                     selected = activeTab == MainTab.SHOWS,
                     onClick = { onSelectTab(MainTab.SHOWS) },
                     icon = { Icon(Icons.Rounded.Tv, contentDescription = null) },
-                    label = { Text(MainTab.SHOWS.label) },
+                    label = { Text(MainTab.SHOWS.label, maxLines = 1) },
+                    colors = navBarItemColors(),
+                )
+                NavigationBarItem(
+                    selected = activeTab == MainTab.IPTV,
+                    onClick = { onSelectTab(MainTab.IPTV) },
+                    icon = { Icon(Icons.Rounded.LiveTv, contentDescription = null) },
+                    label = { Text(MainTab.IPTV.label, maxLines = 1) },
                     colors = navBarItemColors(),
                 )
                 NavigationBarItem(
                     selected = activeTab == MainTab.SEARCH,
                     onClick = { onSelectTab(MainTab.SEARCH) },
                     icon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    label = { Text(MainTab.SEARCH.label) },
+                    label = { Text(MainTab.SEARCH.label, maxLines = 1) },
                     colors = navBarItemColors(),
                 )
             }
@@ -137,6 +166,7 @@ fun HomeScreen(
                         onSelectLibrary(libId)
                         onSelectTab(MainTab.LIBRARY)
                     },
+                    onOpenIptv = { onSelectTab(MainTab.IPTV) },
                     onOpenSeries = { sid ->
                         onSelectTab(MainTab.SHOWS)
                         onOpenSeries(sid)
@@ -187,6 +217,25 @@ fun HomeScreen(
                         )
                     }
                 }
+
+                MainTab.IPTV -> IptvTab(
+                    channels = iptvChannels,
+                    categories = iptvCategories,
+                    countries = iptvCountries,
+                    totalCount = iptvTotalCount,
+                    selectedCategory = iptvSelectedCategory,
+                    selectedCountry = iptvSelectedCountry,
+                    searchQuery = iptvSearchQuery,
+                    isLoading = isLoadingIptv,
+                    isAdmin = isAdmin,
+                    isScanning = isScanning,
+                    onCategoryChange = onIptvCategoryChange,
+                    onCountryChange = onIptvCountryChange,
+                    onSearchChange = onIptvSearchChange,
+                    onLoadMore = onIptvLoadMore,
+                    onPlayChannel = onPlayIptvChannel,
+                    onScanIptv = onScanIptv,
+                )
 
                 MainTab.SEARCH -> SearchTab(
                     query = searchQuery,
@@ -244,6 +293,7 @@ private fun NetflixHomeTab(
     isScanning: Boolean,
     posterUrlFor: (String?) -> String?,
     onOpenLibrary: (String) -> Unit,
+    onOpenIptv: () -> Unit,
     onOpenSeries: (String) -> Unit,
     onOpenItemDetail: (MediaItemDto) -> Unit,
     onPlayItem: (MediaItemDto, Boolean) -> Unit,
@@ -553,8 +603,68 @@ private fun NetflixHomeTab(
             }
         }
 
-        // 3. Per-Library Horizontal Poster Shelves (Movies, Serial TV, etc.)
+        // 3. Per-Library Horizontal Poster Shelves (Movies, Serial TV, Live TV)
         items(libraries, key = { it.id }) { lib ->
+            if (lib.kind.equals("iptv", ignoreCase = true)) {
+                Surface(
+                    onClick = onOpenIptv,
+                    color = CinemaColors.Surface,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CinemaColors.Border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFE53935).copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LiveTv,
+                                contentDescription = null,
+                                tint = Color(0xFFFF5252),
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = lib.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = CinemaColors.TextPrimary,
+                                )
+                                Text(
+                                    text = "• ${lib.itemCount} channel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CinemaColors.AccentCyanBright,
+                                )
+                            }
+                            Text(
+                                text = "Tonton Live TV IPTV dengan filter kategori & negara",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CinemaColors.TextSecondary,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = CinemaColors.AccentCyanBright,
+                        )
+                    }
+                }
+                return@items
+            }
+
             val isShowsLib = lib.kind.equals("shows", ignoreCase = true)
             val libShows = if (isShowsLib) shows.filter { it.libraryId == lib.id } else emptyList()
             val libItems = allItems.filter { it.libraryId == lib.id }
@@ -726,7 +836,7 @@ private fun LibraryGridTab(
                     label = { Text("Semua (${allItems.size})") },
                 )
             }
-            items(libraries, key = { it.id }) { lib ->
+            items(libraries.filter { !it.kind.equals("iptv", ignoreCase = true) }, key = { it.id }) { lib ->
                 FilterChip(
                     selected = selectedLibraryId == lib.id,
                     onClick = { onSelectLibrary(lib.id) },
@@ -1097,3 +1207,361 @@ private fun SearchTab(
         }
     }
 }
+
+@Composable
+private fun IptvTab(
+    channels: List<IptvChannelDto>,
+    categories: List<IptvCategoryDto>,
+    countries: List<IptvCategoryDto>,
+    totalCount: Long,
+    selectedCategory: String,
+    selectedCountry: String,
+    searchQuery: String,
+    isLoading: Boolean,
+    isAdmin: Boolean,
+    isScanning: Boolean,
+    onCategoryChange: (String) -> Unit,
+    onCountryChange: (String) -> Unit,
+    onSearchChange: (String) -> Unit,
+    onLoadMore: () -> Unit,
+    onPlayChannel: (IptvChannelDto) -> Unit,
+    onScanIptv: () -> Unit,
+) {
+    var showCountryMenu by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding(),
+    ) {
+        // Header with LIVE dot + total channel count + Admin Update button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF4D4F)),
+                )
+                Text(
+                    text = "Live TV ($totalCount)",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = CinemaColors.TextPrimary,
+                )
+            }
+
+            if (isAdmin) {
+                FilledTonalButton(
+                    onClick = onScanIptv,
+                    enabled = !isScanning,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (isScanning) "Updating..." else "Update",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+
+        // Search bar + Country selector button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = onSearchChange,
+                placeholder = { Text("Cari channel (RCTI, CNN, Sports...)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { onSearchChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Bersihkan")
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = CinemaColors.Surface,
+                    unfocusedContainerColor = CinemaColors.Surface,
+                    focusedBorderColor = CinemaColors.AccentCyan,
+                    unfocusedBorderColor = CinemaColors.Border,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+
+            if (countries.isNotEmpty()) {
+                Box {
+                    OutlinedButton(
+                        onClick = { showCountryMenu = true },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (selectedCountry.isNotEmpty()) CinemaColors.AccentCyan else CinemaColors.Border,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Public,
+                            contentDescription = "Negara",
+                            tint = if (selectedCountry.isNotEmpty()) CinemaColors.AccentCyanBright else CinemaColors.TextSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = selectedCountry.ifEmpty { "All" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaColors.TextPrimary,
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showCountryMenu,
+                        onDismissRequest = { showCountryMenu = false },
+                        modifier = Modifier.heightIn(max = 360.dp),
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(if (selectedCountry.isEmpty()) "✓ Semua Negara" else "Semua Negara") },
+                            onClick = {
+                                showCountryMenu = false
+                                onCountryChange("")
+                            },
+                        )
+                        HorizontalDivider()
+                        countries.take(80).forEach { country ->
+                            val isSel = selectedCountry.equals(country.name, ignoreCase = true)
+                            DropdownMenuItem(
+                                text = { Text("${if (isSel) "✓ " else ""}${country.name} (${country.count})") },
+                                onClick = {
+                                    showCountryMenu = false
+                                    onCountryChange(country.name)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Horizontal Category Filter Chips
+        if (categories.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item {
+                    FilterChip(
+                        selected = selectedCategory.isEmpty(),
+                        onClick = { onCategoryChange("") },
+                        label = { Text("Semua") },
+                    )
+                }
+                items(categories, key = { it.name }) { cat ->
+                    FilterChip(
+                        selected = selectedCategory.equals(cat.name, ignoreCase = true),
+                        onClick = { onCategoryChange(cat.name) },
+                        label = { Text("${cat.name} (${cat.count})") },
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // Channel list
+        when {
+            isLoading && channels.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(color = CinemaColors.AccentCyan)
+                        Text("Memuat daftar channel IPTV...", color = CinemaColors.TextSecondary)
+                    }
+                }
+            }
+
+            channels.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "Belum ada channel IPTV untuk filter ini. Tekan tombol Update atau ubah kategori.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = CinemaColors.TextSecondary,
+                    )
+                }
+            }
+
+            else -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(channels, key = { it.id }) { channel ->
+                        IptvChannelRowCard(
+                            channel = channel,
+                            onClick = { onPlayChannel(channel) },
+                        )
+                    }
+
+                    if (channels.size < totalCount) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                OutlinedButton(
+                                    onClick = onLoadMore,
+                                    enabled = !isLoading,
+                                    shape = RoundedCornerShape(10.dp),
+                                ) {
+                                    if (isLoading) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    Text("Muat Lebih Banyak (${channels.size} / $totalCount)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IptvChannelRowCard(
+    channel: IptvChannelDto,
+    onClick: () -> Unit,
+) {
+    val initials = remember(channel.name) {
+        channel.name.trim().take(3).uppercase().ifEmpty { "TV" }
+    }
+
+    Surface(
+        onClick = onClick,
+        color = CinemaColors.Surface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, CinemaColors.Border),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 60.dp, height = 46.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(CinemaColors.SurfaceElevated),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initials,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = CinemaColors.TextSecondary,
+                )
+                if (!channel.logoUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = channel.logoUrl,
+                        contentDescription = channel.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(5.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = channel.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = CinemaColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFFF4D4F)),
+                    )
+                    Text(
+                        text = "LIVE",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFFF5252),
+                    )
+                    Text(
+                        text = "• ${channel.category}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaColors.AccentCyanBright,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!channel.country.isNullOrBlank()) {
+                        Text(
+                            text = "• ${channel.country}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaColors.TextMuted,
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(CinemaColors.AccentCyan.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = "Putar",
+                    tint = CinemaColors.AccentCyanBright,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
+}
+

@@ -308,7 +308,7 @@ struct PlayerView: View {
             }
         }
         .onDisappear {
-            if !hasReportedStop, let client = state.client {
+            if !request.isLiveStream, !hasReportedStop, let client = state.client {
                 let loaded = engine.isLoaded
                 let eof = engine.eofReached
                 let pos = eof ? max(engine.position, engine.duration) : engine.position
@@ -901,6 +901,17 @@ struct PlayerView: View {
     // MARK: - Actions & Helpers
 
     private func loadStream() async {
+        if request.isLiveStream, let liveURL = request.liveStreamURL {
+            engine.loadStream(
+                url: liveURL,
+                headers: [:],
+                startPosition: 0,
+                serverSubtitles: [],
+                preferredSubtitle: nil
+            )
+            return
+        }
+
         guard let client = state.client,
               let url = await client.streamURL(itemId: item.id, mode: mode)
         else { return }
@@ -1307,6 +1318,7 @@ struct PlayerView: View {
     }
 
     private func syncProgress(stopped: Bool, explicitPlayed: Bool? = nil) async {
+        guard !request.isLiveStream else { return }
         guard let client = state.client else { return }
         guard engine.isLoaded else { return }
         let isEof = explicitPlayed == true || engine.eofReached
