@@ -81,6 +81,8 @@ fun HomeScreen(
     iptvSearchQuery: String,
     iptvHideOffline: Boolean,
     isLoadingIptv: Boolean,
+    iptvHasLoaded: Boolean,
+    iptvError: String?,
     isCheckingIptvStatus: Boolean,
     isScanning: Boolean,
     statusBanner: String?,
@@ -98,6 +100,7 @@ fun HomeScreen(
     onIptvSearchChange: (String) -> Unit,
     onIptvHideOfflineChange: (Boolean) -> Unit,
     onIptvLoadMore: () -> Unit,
+    onIptvRetry: () -> Unit,
     onPlayIptvChannel: (IptvChannelDto) -> Unit,
     onCheckIptvStatus: () -> Unit,
     onScanIptv: () -> Unit,
@@ -233,6 +236,8 @@ fun HomeScreen(
                     searchQuery = iptvSearchQuery,
                     hideOffline = iptvHideOffline,
                     isLoading = isLoadingIptv,
+                    hasLoaded = iptvHasLoaded,
+                    errorMessage = iptvError,
                     isCheckingStatus = isCheckingIptvStatus,
                     isAdmin = isAdmin,
                     isScanning = isScanning,
@@ -241,6 +246,7 @@ fun HomeScreen(
                     onSearchChange = onIptvSearchChange,
                     onHideOfflineChange = onIptvHideOfflineChange,
                     onLoadMore = onIptvLoadMore,
+                    onRetry = onIptvRetry,
                     onPlayChannel = onPlayIptvChannel,
                     onCheckStatus = onCheckIptvStatus,
                     onScanIptv = onScanIptv,
@@ -845,7 +851,7 @@ private fun LibraryGridTab(
                     label = { Text("Semua (${allItems.size})") },
                 )
             }
-            items(libraries.filter { !it.kind.equals("iptv", ignoreCase = true) }, key = { it.id }) { lib ->
+            items(libraries, key = { it.id }) { lib ->
                 FilterChip(
                     selected = selectedLibraryId == lib.id,
                     onClick = { onSelectLibrary(lib.id) },
@@ -1228,6 +1234,8 @@ private fun IptvTab(
     searchQuery: String,
     hideOffline: Boolean,
     isLoading: Boolean,
+    hasLoaded: Boolean,
+    errorMessage: String?,
     isCheckingStatus: Boolean,
     isAdmin: Boolean,
     isScanning: Boolean,
@@ -1236,6 +1244,7 @@ private fun IptvTab(
     onSearchChange: (String) -> Unit,
     onHideOfflineChange: (Boolean) -> Unit,
     onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
     onPlayChannel: (IptvChannelDto) -> Unit,
     onCheckStatus: () -> Unit,
     onScanIptv: () -> Unit,
@@ -1420,7 +1429,7 @@ private fun IptvTab(
 
         // Channel list
         when {
-            isLoading && channels.isEmpty() -> {
+            (isLoading || !hasLoaded) && channels.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1428,6 +1437,29 @@ private fun IptvTab(
                     ) {
                         CircularProgressIndicator(color = CinemaColors.AccentCyan)
                         Text("Memuat daftar channel IPTV...", color = CinemaColors.TextSecondary)
+                    }
+                }
+            }
+
+            !errorMessage.isNullOrBlank() && channels.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "Gagal memuat channel IPTV:\n$errorMessage",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CinemaColors.TextSecondary,
+                        )
+                        Button(onClick = onRetry, shape = RoundedCornerShape(10.dp)) {
+                            Text("Coba Lagi")
+                        }
                     }
                 }
             }

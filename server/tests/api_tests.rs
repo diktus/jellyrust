@@ -1343,6 +1343,221 @@ async fn admin_manage_users_crud_and_guards() {
     assert_eq!(del_resp.status(), StatusCode::OK);
 }
 
+#[tokio::test]
+async fn end_to_end_iptv_library_scan_channels_filter_and_status() {
+    let m3u_dir = tempfile::tempdir().unwrap();
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+
+    let m3u_path = m3u_dir.path().join("playlist.m3u");
+    let m3u_content = r#"#EXTM3U
+#EXTINF:-1 tvg-id="AlImanTV.id" tvg-logo="https://example.com/aliman.png" group-title="Religious",Al-Iman TV (Indonesia) (720p)
+https://tv.aliman.id/aliman/live.m3u8
+#EXTINF:-1 tvg-id="RCTI.id" group-title="General",RCTI HD (1080p)
+#EXTVLCOPT:http-referrer=https://rctiplus.com/
+#EXTVLCOPT:http-user-agent=CustomUA/1.0
+http://202.150.172.59/RCTIHD/index.m3u8
+#EXTINF:-1 tvg-id="CNN.us" group-title="News",CNN International
+https://example.com/cnn/index.m3u8
+"#;
+    tokio::fs::write(&m3u_path, m3u_content).await.unwrap();
+
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test IPTV STB".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
+    };
+    let (app, _) = build_app(config).await.unwrap();
+
+    // 1. Register admin
+    let reg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "iptvadmin".into(),
+                        password: "password123".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // 2. Create IPTV library pointing to local M3U
+    let create_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Libraries")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::to_vec(&CreateLibraryRequest {
+                        name: "Test Live TV".into(),
+                        path: m3u_path.to_string_lossy().to_string(),
+                        kind: LibraryKind::Iptv,
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::OK);
+    let lib: LibraryDto =
+        serde_json::from_slice(&create_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(lib.kind, LibraryKind::Iptv);
+
+    // 3. Scan IPTV library
+    let scan_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Libraries/{}/Scan", lib.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(scan_resp.status(), StatusCode::OK);
+    let report: ScanReport =
+        serde_json::from_slice(&scan_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(report.scanned_files, 3);
+
+    // 4. Verify GET /Libraries reports item_count == 3 for our IPTV library
+    let libs_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Libraries")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(libs_resp.status(), StatusCode::OK);
+    let libs: Vec<LibraryDto> =
+        serde_json::from_slice(&libs_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    let our_lib = libs.iter().find(|l| l.id == lib.id).unwrap();
+    assert_eq!(our_lib.item_count, 3);
+
+    // 5. Verify GET /Iptv/Channels with library_id (exact query params used by macOS & Android)
+    let ch_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!("/Iptv/Channels?limit=120&offset=0&library_id={}", lib.id))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ch_resp.status(), StatusCode::OK);
+    let raw_bytes = ch_resp.into_body().collect().await.unwrap().to_bytes();
+    let payload: jellyrust_core::IptvChannelsResponse =
+        serde_json::from_slice(&raw_bytes).unwrap();
+    assert_eq!(payload.total_count, 3);
+    assert_eq!(payload.channels.len(), 3);
+    assert!(payload.categories.len() >= 3);
+    assert!(payload.countries.iter().any(|c| c.name == "ID" && c.count == 2));
+
+    // Verify Indonesia channels are sorted first
+    assert_eq!(payload.channels[0].country.as_deref(), Some("ID"));
+    assert_eq!(payload.channels[1].country.as_deref(), Some("ID"));
+
+    // 6. Report RCTI offline & Al-Iman online, then verify hide_offline=true filters RCTI out
+    let rcti = payload.channels.iter().find(|c| c.name.contains("RCTI")).unwrap();
+    let aliman = payload.channels.iter().find(|c| c.name.contains("Al-Iman")).unwrap();
+
+    let st_off = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Iptv/Channels/{}/Status", rcti.id))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(r#"{"status":"offline"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(st_off.status(), StatusCode::OK);
+
+    let st_on = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/Iptv/Channels/{}/Status", aliman.id))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(r#"{"status":"online"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(st_on.status(), StatusCode::OK);
+
+    let filtered_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/Iptv/Channels?limit=120&offset=0&library_id={}&hide_offline=true",
+                    lib.id
+                ))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered_resp.status(), StatusCode::OK);
+    let filtered: jellyrust_core::IptvChannelsResponse =
+        serde_json::from_slice(&filtered_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(filtered.total_count, 2);
+    assert_eq!(filtered.channels.len(), 2);
+    assert_eq!(filtered.channels[0].id, aliman.id);
+    assert_eq!(filtered.channels[0].status.as_deref(), Some("online"));
+}
+
+
 
 
 

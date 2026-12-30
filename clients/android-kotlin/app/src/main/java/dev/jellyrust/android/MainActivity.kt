@@ -189,6 +189,8 @@ private fun JellyRustAndroidApp(
     var iptvSearchQuery by remember { mutableStateOf("") }
     var iptvHideOffline by remember { mutableStateOf(false) }
     var isLoadingIptv by remember { mutableStateOf(false) }
+    var iptvHasLoaded by remember { mutableStateOf(false) }
+    var iptvError by remember { mutableStateOf<String?>(null) }
     var isCheckingIptvStatus by remember { mutableStateOf(false) }
 
     var isScanning by remember { mutableStateOf(false) }
@@ -203,8 +205,9 @@ private fun JellyRustAndroidApp(
     }
 
     fun loadIptvChannels(append: Boolean = false) {
+        isLoadingIptv = true
+        if (!append) iptvError = null
         scope.launch {
-            isLoadingIptv = true
             runCatching {
                 val offset = if (append) iptvChannels.size else 0
                 val resp = repository.listIptvChannels(
@@ -221,8 +224,13 @@ private fun JellyRustAndroidApp(
                 if (resp.countries.isNotEmpty()) {
                     iptvCountries = resp.countries
                 }
+                iptvHasLoaded = true
+                iptvError = null
             }.onFailure {
-                showBanner("Gagal memuat channel IPTV: ${it.localizedMessage ?: "error"}")
+                iptvHasLoaded = true
+                val msg = it.localizedMessage ?: "Gagal memuat channel IPTV"
+                iptvError = msg
+                showBanner("Gagal memuat channel IPTV: $msg")
             }
             isLoadingIptv = false
         }
@@ -231,10 +239,14 @@ private fun JellyRustAndroidApp(
     fun refreshCatalog() {
         scope.launch {
             runCatching {
-                libraries = repository.listLibraries()
+                val freshLibs = repository.listLibraries()
+                libraries = freshLibs
                 shows = repository.listShows()
                 resumeItems = repository.getResumeItems()
                 allItems = repository.listItems(libraryId = null)
+                if (!iptvHasLoaded && freshLibs.any { it.kind.equals("iptv", ignoreCase = true) }) {
+                    loadIptvChannels(append = false)
+                }
             }
         }
     }
@@ -462,6 +474,8 @@ private fun JellyRustAndroidApp(
                 iptvSearchQuery = iptvSearchQuery,
                 iptvHideOffline = iptvHideOffline,
                 isLoadingIptv = isLoadingIptv,
+                iptvHasLoaded = iptvHasLoaded,
+                iptvError = iptvError,
                 isCheckingIptvStatus = isCheckingIptvStatus,
                 isScanning = isScanning,
                 statusBanner = statusBanner,
@@ -471,7 +485,14 @@ private fun JellyRustAndroidApp(
                     if (tab != MainTab.SHOWS) activeSeriesDetail = null
                     if (tab == MainTab.HOME) refreshCatalog()
                 },
-                onSelectLibrary = { id -> selectedLibraryId = id },
+                onSelectLibrary = { id ->
+                    val target = libraries.firstOrNull { it.id == id }
+                    if (target != null && target.kind.equals("iptv", ignoreCase = true)) {
+                        activeTab = MainTab.IPTV
+                    } else {
+                        selectedLibraryId = id
+                    }
+                },
                 onOpenSeries = { sid -> openSeries(sid) },
                 onSelectSeason = { sn -> selectedSeasonNumber = sn },
                 onBackToShows = { activeSeriesDetail = null },
@@ -485,6 +506,7 @@ private fun JellyRustAndroidApp(
                 onIptvSearchChange = { q -> iptvSearchQuery = q },
                 onIptvHideOfflineChange = { hide -> iptvHideOffline = hide },
                 onIptvLoadMore = { loadIptvChannels(append = true) },
+                onIptvRetry = { loadIptvChannels(append = false) },
                 onPlayIptvChannel = { ch ->
                     activePlayback = ActivePlayback(
                         item = ch.toLiveMediaItem(),
@@ -587,6 +609,8 @@ private fun JellyRustAndroidApp(
                     iptvCategories = emptyList()
                     iptvCountries = emptyList()
                     iptvTotalCount = 0L
+                    iptvHasLoaded = false
+                    iptvError = null
                     activeTab = MainTab.HOME
                 },
             )

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LibraryView: View {
     @Environment(AppState.self) private var state
+    @State private var iptvSearchDebounceTask: Task<Void, Never>? = nil
 
     private let posterGridColumns = [
         GridItem(.adaptive(minimum: 150, maximum: 180), spacing: 16),
@@ -55,9 +56,7 @@ struct LibraryView: View {
             }
             .navigationTitle("JellyRust")
             .onChange(of: state.selectedSection) {
-                state.selectedItem = nil
-                state.activeSeriesDetail = nil
-                Task { await state.refreshAll() }
+                Task { await state.handleSectionChange() }
             }
             .toolbar {
                 ToolbarItem {
@@ -270,11 +269,20 @@ struct LibraryView: View {
                 .font(.caption.bold())
             }
             if state.newestMovieItems.isEmpty {
-                ContentUnavailableView(
-                    "Belum ada film",
-                    systemImage: "film.stack",
-                    description: Text("Tambahkan library film di server dan klik Scan Folder.")
-                )
+                if !state.hasLoadedCatalog {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Memuat pustaka film...")
+                            .foregroundStyle(CinemaColors.textSecondary)
+                    }
+                    .padding(.vertical, 20)
+                } else {
+                    ContentUnavailableView(
+                        "Belum ada film",
+                        systemImage: "film.stack",
+                        description: Text("Tambahkan library film di server dan klik Scan Folder.")
+                    )
+                }
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {
@@ -333,11 +341,20 @@ struct LibraryView: View {
         if isShowsLibrary {
             // Library Serial TV: selalu tampilkan per serial (bukan episode acak!)
             if scopedShows.isEmpty {
-                ContentUnavailableView(
-                    "Belum ada Serial TV",
-                    systemImage: "tv",
-                    description: Text("Tambahkan folder serial (format S01E01 atau Season 01) lalu Scan Folder.")
-                )
+                if !state.hasLoadedCatalog {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Memuat daftar Serial TV...")
+                            .foregroundStyle(CinemaColors.textSecondary)
+                    }
+                    .padding(.vertical, 28)
+                } else {
+                    ContentUnavailableView(
+                        "Belum ada Serial TV",
+                        systemImage: "tv",
+                        description: Text("Tambahkan folder serial (format S01E01 atau Season 01) lalu Scan Folder.")
+                    )
+                }
             } else {
                 LazyVGrid(columns: posterGridColumns, spacing: 18) {
                     ForEach(scopedShows) { show in
@@ -350,11 +367,20 @@ struct LibraryView: View {
         } else if isMoviesLibrary {
             // Library Movie: hanya tampilkan film saja (tanpa serial / episode TV)
             if sortedMovies.isEmpty {
-                ContentUnavailableView(
-                    "Tidak ada film",
-                    systemImage: "film.stack",
-                    description: Text("Belum ada film yang sesuai filter ini. Klik tombol Refresh di kanan atas jika baru selesai scan.")
-                )
+                if !state.hasLoadedCatalog {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Memuat daftar film...")
+                            .foregroundStyle(CinemaColors.textSecondary)
+                    }
+                    .padding(.vertical, 28)
+                } else {
+                    ContentUnavailableView(
+                        "Tidak ada film",
+                        systemImage: "film.stack",
+                        description: Text("Belum ada film yang sesuai filter ini. Klik tombol Refresh di kanan atas jika baru selesai scan.")
+                    )
+                }
             } else {
                 LazyVGrid(columns: posterGridColumns, spacing: 18) {
                     ForEach(sortedMovies) { item in
@@ -394,11 +420,20 @@ struct LibraryView: View {
             }
 
             if scopedShows.isEmpty && sortedMovies.isEmpty {
-                ContentUnavailableView(
-                    "Tidak ada media",
-                    systemImage: "film.stack",
-                    description: Text("Belum ada media yang sesuai filter ini.")
-                )
+                if !state.hasLoadedCatalog {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Memuat pustaka...")
+                            .foregroundStyle(CinemaColors.textSecondary)
+                    }
+                    .padding(.vertical, 28)
+                } else {
+                    ContentUnavailableView(
+                        "Tidak ada media",
+                        systemImage: "film.stack",
+                        description: Text("Belum ada media yang sesuai filter ini.")
+                    )
+                }
             }
         }
     }
@@ -410,11 +445,20 @@ struct LibraryView: View {
             .font(.title.bold())
             .foregroundStyle(CinemaColors.textPrimary)
         if state.shows.isEmpty {
-            ContentUnavailableView(
-                "Belum ada Serial TV",
-                systemImage: "tv",
-                description: Text("Tambahkan folder serial (format S01E01 atau Season 01) lalu Scan Folder.")
-            )
+            if !state.hasLoadedCatalog {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Memuat daftar Serial TV...")
+                        .foregroundStyle(CinemaColors.textSecondary)
+                }
+                .padding(.vertical, 28)
+            } else {
+                ContentUnavailableView(
+                    "Belum ada Serial TV",
+                    systemImage: "tv",
+                    description: Text("Tambahkan folder serial (format S01E01 atau Season 01) lalu Scan Folder.")
+                )
+            }
         } else {
             LazyVGrid(columns: posterGridColumns, spacing: 18) {
                 ForEach(state.shows) { show in
@@ -537,10 +581,13 @@ struct LibraryView: View {
                     .fixedSize()
                 }
             }
-            .task(id: state.iptvSearchQuery) {
-                try? await Task.sleep(for: .milliseconds(300))
-                guard !Task.isCancelled else { return }
-                await state.loadIptvChannels(append: false)
+            .onChange(of: state.iptvSearchQuery) {
+                iptvSearchDebounceTask?.cancel()
+                iptvSearchDebounceTask = Task {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard !Task.isCancelled else { return }
+                    await state.loadIptvChannels(append: false)
+                }
             }
 
             // Category Filter Chips
@@ -567,18 +614,30 @@ struct LibraryView: View {
             }
 
             // Channel Grid
-            if state.isLoadingIptv && state.iptvChannels.isEmpty {
+            if (state.isLoadingIptv || !state.hasLoadedIptv) && state.iptvChannels.isEmpty {
                 HStack(spacing: 10) {
                     ProgressView()
                     Text("Memuat daftar channel Live TV...")
                         .foregroundStyle(CinemaColors.textSecondary)
                 }
                 .padding(.vertical, 28)
+            } else if let iptvErr = state.iptvError, state.iptvChannels.isEmpty {
+                VStack(spacing: 12) {
+                    ContentUnavailableView(
+                        "Gagal memuat channel IPTV",
+                        systemImage: "exclamationmark.triangle.fill",
+                        description: Text(iptvErr)
+                    )
+                    Button("Coba Lagi") {
+                        Task { await state.loadIptvChannels(append: false) }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             } else if state.iptvChannels.isEmpty {
                 ContentUnavailableView(
                     "Belum ada channel IPTV",
                     systemImage: "dot.radiowaves.left.and.right",
-                    description: Text("Klik Update Channel atau tambahkan playlist M3U di Panel Admin.")
+                    description: Text("Klik Update Channel atau ubah filter pencarian/negara.")
                 )
             } else {
                 LazyVGrid(columns: iptvGridColumns, spacing: 14) {
@@ -748,22 +807,43 @@ struct LibraryView: View {
     @ViewBuilder
     private var searchSection: some View {
         @Bindable var bindableState = state
+        let trimmedQuery = state.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayedShows = trimmedQuery.isEmpty ? state.shows : state.searchShows
+        let displayedItems = trimmedQuery.isEmpty ? state.items : state.searchItems
+
         Text("Cari Film & Serial")
             .font(.title.bold())
             .foregroundStyle(CinemaColors.textPrimary)
 
         TextField("Ketik judul film, serial, atau episode...", text: $bindableState.searchQuery)
             .textFieldStyle(.roundedBorder)
-            .onChange(of: state.searchQuery) {
-                Task { await state.refreshAll() }
+            .task(id: state.searchQuery) {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                await state.performSearch()
             }
 
-        if !state.shows.isEmpty {
-            Text("Serial TV (\(state.shows.count))")
+        if state.isSearching {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text("Mencari...")
+                    .foregroundStyle(CinemaColors.textSecondary)
+            }
+            .padding(.vertical, 12)
+        } else if !trimmedQuery.isEmpty && displayedShows.isEmpty && displayedItems.isEmpty {
+            ContentUnavailableView(
+                "Tidak ditemukan hasil",
+                systemImage: "magnifyingglass",
+                description: Text("Tidak ada film atau serial yang cocok dengan \"\(trimmedQuery)\".")
+            )
+        }
+
+        if !displayedShows.isEmpty {
+            Text("Serial TV (\(displayedShows.count))")
                 .font(.headline)
                 .foregroundStyle(CinemaColors.textPrimary)
             LazyVGrid(columns: posterGridColumns, spacing: 16) {
-                ForEach(state.shows) { show in
+                ForEach(displayedShows) { show in
                     SeriesPosterCardView(show: show) {
                         Task { await state.openSeries(show.id) }
                     }
@@ -771,12 +851,12 @@ struct LibraryView: View {
             }
         }
 
-        if !state.items.isEmpty {
-            Text("Film & Episode (\(state.items.count))")
+        if !displayedItems.isEmpty {
+            Text("Film & Episode (\(displayedItems.count))")
                 .font(.headline)
                 .foregroundStyle(CinemaColors.textPrimary)
             LazyVGrid(columns: posterGridColumns, spacing: 16) {
-                ForEach(state.items) { item in
+                ForEach(displayedItems) { item in
                     PosterCardView(item: item) {
                         Task { await state.openItemDetail(item) }
                     }

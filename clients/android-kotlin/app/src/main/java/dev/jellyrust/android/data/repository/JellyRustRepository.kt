@@ -23,7 +23,10 @@ import java.util.concurrent.TimeUnit
 
 class JellyRustRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("jellyrust_session", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        coerceInputValues = true
+    }
 
     var serverUrl: String = prefs.getString(KEY_SERVER_URL, "http://192.168.101.21:8096") ?: "http://192.168.101.21:8096"
         private set

@@ -39,6 +39,11 @@ final class AppState {
     var resumeItems: [MediaItemDto] = []
     var items: [MediaItemDto] = []
     var searchQuery: String = ""
+    var searchItems: [MediaItemDto] = []
+    var searchShows: [SeriesDto] = []
+    var isSearching: Bool = false
+    var hasLoadedCatalog: Bool = false
+    var isRefreshingCatalog: Bool = false
     var iptvChannels: [IptvChannelDto] = []
     var iptvCategories: [IptvCategoryDto] = []
     var iptvCountries: [IptvCategoryDto] = []
@@ -48,6 +53,8 @@ final class AppState {
     var iptvSearchQuery: String = ""
     var iptvHideOffline: Bool = false
     var isLoadingIptv: Bool = false
+    var hasLoadedIptv: Bool = false
+    var iptvError: String? = nil
     var isCheckingIptvStatus: Bool = false
     var activePlayback: PlaybackRequest? = nil
     var isPipMode: Bool = false
@@ -57,6 +64,10 @@ final class AppState {
 
     private(set) var client: JellyRustClient?
     private var refreshGeneration: Int = 0
+    private var iptvLoadGeneration: Int = 0
+    private var searchGeneration: Int = 0
+    private var lastCatalogRefreshAt: Date? = nil
+    private var lastLoadedIptvLibraryId: String? = nil
 
     var selectedLibraryId: String? {
         if case let .library(id) = selectedSection { return id }
@@ -194,38 +205,40 @@ final class AppState {
         libraries = []
         shows = []
         items = []
+        searchItems = []
+        searchShows = []
         resumeItems = []
+        hasLoadedCatalog = false
+        isRefreshingCatalog = false
+        lastCatalogRefreshAt = nil
         iptvChannels = []
         iptvCategories = []
         iptvCountries = []
         iptvTotalCount = 0
+        hasLoadedIptv = false
+        iptvError = nil
+        lastLoadedIptvLibraryId = nil
     }
 
+    /// Always refreshes the complete unfiltered catalog cache so switching between Home, Movie, and Serial is instant (0ms) with zero empty-state flash.
     func refreshAll() async {
         guard let client else { return }
         refreshGeneration += 1
         let gen = refreshGeneration
-        let query = selectedSection == .search ? searchQuery : nil
-        let libId = selectedLibraryId
+        isRefreshingCatalog = true
+        defer {
+            if gen == refreshGeneration {
+                isRefreshingCatalog = false
+            }
+        }
 
         do {
-            let freshLibraries = try await client.listLibraries()
-            let selectedIsIptv = selectedSection == .iptv
-                || freshLibraries.first(where: { $0.id == libId })?.kind.lowercased() == "iptv"
-
-            if selectedIsIptv {
-                guard gen == refreshGeneration else { return }
-                libraries = freshLibraries
-                errorMessage = nil
-                let targetIptvLib = freshLibraries.first(where: { $0.id == libId && $0.kind.lowercased() == "iptv" })?.id
-                await loadIptvChannels(libraryId: targetIptvLib, append: false)
-                return
-            }
-
-            async let showsTask = client.listShows(libraryId: libId, search: query)
+            async let librariesTask = client.listLibraries()
+            async let showsTask = client.listShows(libraryId: nil, search: nil)
             async let resumeTask = client.getResumeItems()
-            async let itemsTask = client.listItems(libraryId: libId, search: query)
+            async let itemsTask = client.listItems(libraryId: nil, search: nil)
 
+            let freshLibraries = try await librariesTask
             let freshShows = try await showsTask
             let freshResume = try await resumeTask
             let freshItems = try await itemsTask
@@ -236,7 +249,20 @@ final class AppState {
             shows = freshShows
             resumeItems = freshResume
             items = freshItems
+            hasLoadedCatalog = true
+            lastCatalogRefreshAt = Date()
             errorMessage = nil
+
+            let hasIptvLib = freshLibraries.contains { $0.kind.lowercased() == "iptv" }
+            if isShowingIptv {
+                let targetIptvLib = selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil
+                await loadIptvChannels(libraryId: targetIptvLib, append: false)
+            } else if hasIptvLib && !hasLoadedIptv {
+                // Pre-warm IPTV channel list in background so clicking Live TV opens immediately
+                Task { [weak self] in
+                    await self?.loadIptvChannels(libraryId: nil, append: false)
+                }
+            }
         } catch {
             if gen == refreshGeneration {
                 errorMessage = error.localizedDescription
@@ -244,10 +270,77 @@ final class AppState {
         }
     }
 
+    /// Handles sidebar tab/library switches without clearing cached Movie/Serial catalogs.
+    func handleSectionChange() async {
+        selectedItem = nil
+        activeSeriesDetail = nil
+
+        if isShowingIptv {
+            let targetLib = selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil
+            let switchedIptvLib = targetLib != lastLoadedIptvLibraryId
+            if !hasLoadedIptv || iptvChannels.isEmpty || switchedIptvLib {
+                await loadIptvChannels(libraryId: targetLib, append: false)
+            }
+            return
+        }
+
+        if selectedSection == .search {
+            await performSearch()
+            return
+        }
+
+        // For Home / All Libraries / Shows / Movie / Serial: cached data is already in memory (0ms render).
+        // Refresh silently in background only on cold boot, when returning to Home (to sync Continue Watching), or if cache is stale (> 30s).
+        let isStale = lastCatalogRefreshAt.map { Date().timeIntervalSince($0) > 30 } ?? true
+        if !hasLoadedCatalog || selectedSection == .home || isStale {
+            await refreshAll()
+        }
+    }
+
+    func performSearch() async {
+        guard let client else { return }
+        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        searchGeneration += 1
+        let gen = searchGeneration
+        if trimmed.isEmpty {
+            searchItems = []
+            searchShows = []
+            isSearching = false
+            return
+        }
+        isSearching = true
+        defer {
+            if gen == searchGeneration {
+                isSearching = false
+            }
+        }
+        do {
+            async let showsTask = client.listShows(libraryId: nil, search: trimmed)
+            async let itemsTask = client.listItems(libraryId: nil, search: trimmed)
+            let (foundShows, foundItems) = try await (showsTask, itemsTask)
+            guard gen == searchGeneration else { return }
+            searchShows = foundShows
+            searchItems = foundItems
+        } catch {
+            if gen == searchGeneration {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
     func loadIptvChannels(libraryId: String? = nil, append: Bool = false) async {
         guard let client else { return }
+        iptvLoadGeneration += 1
+        let gen = iptvLoadGeneration
         isLoadingIptv = true
-        defer { isLoadingIptv = false }
+        if !append {
+            iptvError = nil
+        }
+        defer {
+            if gen == iptvLoadGeneration {
+                isLoadingIptv = false
+            }
+        }
         let targetLib = libraryId ?? (selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil)
         let offset = append ? iptvChannels.count : 0
         do {
@@ -260,6 +353,7 @@ final class AppState {
                 limit: 120,
                 offset: offset
             )
+            guard gen == iptvLoadGeneration else { return }
             if append {
                 iptvChannels.append(contentsOf: resp.channels)
             } else {
@@ -270,8 +364,14 @@ final class AppState {
             if !resp.countries.isEmpty {
                 iptvCountries = resp.countries
             }
+            hasLoadedIptv = true
+            lastLoadedIptvLibraryId = targetLib
+            iptvError = nil
             errorMessage = nil
         } catch {
+            guard gen == iptvLoadGeneration else { return }
+            hasLoadedIptv = true
+            iptvError = error.localizedDescription
             errorMessage = error.localizedDescription
         }
     }
