@@ -40,6 +40,7 @@ pub struct IptvChannelsQuery {
 #[derive(Debug, Deserialize)]
 pub struct IptvProxyQuery {
     pub url: String,
+    pub ch: Option<String>,
 }
 
 #[derive(Debug, FromRow)]
@@ -280,9 +281,19 @@ fn percent_encode_query(input: &str) -> String {
     out
 }
 
-fn rewrite_m3u8_playlist(content: &str, base_url: &Url, token: &str) -> String {
+fn rewrite_m3u8_playlist(
+    content: &str,
+    base_url: &Url,
+    token: &str,
+    channel_id: Option<&str>,
+) -> String {
     let mut out = String::with_capacity(content.len() + 512);
     let enc_tok = percent_encode_query(token);
+    let ch_suffix = channel_id
+        .filter(|s| !s.is_empty())
+        .map(|id| format!("&ch={}", percent_encode_query(id)))
+        .unwrap_or_default();
+
     for raw_line in content.lines() {
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
@@ -290,14 +301,14 @@ fn rewrite_m3u8_playlist(content: &str, base_url: &Url, token: &str) -> String {
             continue;
         }
         if trimmed.starts_with('#') {
-            // Rewrite URI="..." attributes inside #EXT-X-KEY / #EXT-X-MEDIA / #EXT-X-MAP
+            // Rewrite URI="..." attributes inside #EXT-X-KEY / #EXT-X-MEDIA / #EXT-X-MAP / #EXT-X-I-FRAME-STREAM-INF
             if let Some(uri_pos) = trimmed.find("URI=\"") {
                 let val_start = uri_pos + 5;
                 if let Some(val_end_rel) = trimmed[val_start..].find('"') {
                     let raw_uri = &trimmed[val_start..val_start + val_end_rel];
                     if let Ok(resolved) = base_url.join(raw_uri) {
                         let proxied = format!(
-                            "/Iptv/Proxy?url={}&token={enc_tok}",
+                            "/Iptv/Proxy?url={}{ch_suffix}&token={enc_tok}",
                             percent_encode_query(resolved.as_str()),
                         );
                         out.push_str(&trimmed[..val_start]);
@@ -315,7 +326,7 @@ fn rewrite_m3u8_playlist(content: &str, base_url: &Url, token: &str) -> String {
 
         if let Ok(resolved) = base_url.join(trimmed) {
             out.push_str(&format!(
-                "/Iptv/Proxy?url={}&token={enc_tok}\n",
+                "/Iptv/Proxy?url={}{ch_suffix}&token={enc_tok}\n",
                 percent_encode_query(resolved.as_str()),
             ));
         } else {
@@ -360,12 +371,27 @@ async fn proxy_http_stream(
     target_url: &str,
     raw_token: &str,
     req_headers: &HeaderMap,
+    channel_id: Option<&str>,
+    http_referrer: Option<&str>,
+    http_user_agent: Option<&str>,
 ) -> AppResult<Response> {
     let parsed = validate_public_stream_url(target_url)?;
     let mut req = iptv_http_client()
         .get(parsed.clone())
         .header(header::ACCEPT, "*/*");
 
+    if let Some(ua) = http_user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header(header::USER_AGENT, ua);
+    }
+    if let Some(ref_val) = http_referrer.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header(header::REFERER, ref_val);
+        if let Ok(ref_url) = Url::parse(ref_val) {
+            let origin = ref_url.origin().ascii_serialization();
+            if origin != "null" {
+                req = req.header(header::ORIGIN, origin);
+            }
+        }
+    }
     if let Some(range) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         req = req.header(header::RANGE, range);
     }
@@ -404,7 +430,7 @@ async fn proxy_http_stream(
             AppError::ServiceUnavailable(format!("Gagal membaca manifest HLS: {e}"))
         })?;
         let text = String::from_utf8_lossy(&bytes);
-        let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token);
+        let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token, channel_id);
         return Ok((
             StatusCode::OK,
             [
@@ -449,7 +475,7 @@ async fn proxy_http_stream(
             buf.extend_from_slice(&chunk);
         }
         let text = String::from_utf8_lossy(&buf);
-        let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token);
+        let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token, channel_id);
         return Ok((
             StatusCode::OK,
             [
@@ -499,21 +525,30 @@ pub async fn proxy_channel_stream(
         AppError::ServiceUnavailable("Batas maksimum koneksi proxy IPTV tercapai".into())
     })?;
 
-    let row = sqlx::query_as::<_, (String,)>(
-        "SELECT stream_url FROM iptv_channels WHERE id = ?",
+    let row = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+        "SELECT stream_url, http_referrer, http_user_agent FROM iptv_channels WHERE id = ?",
     )
     .bind(&id)
     .fetch_optional(&state.pool)
     .await?;
 
-    let Some((stream_url,)) = row else {
+    let Some((stream_url, http_referrer, http_user_agent)) = row else {
         return Err(AppError::NotFound("IPTV channel not found".into()));
     };
 
-    proxy_http_stream(&stream_url, &auth.raw_token, &headers).await
+    proxy_http_stream(
+        &stream_url,
+        &auth.raw_token,
+        &headers,
+        Some(&id),
+        http_referrer.as_deref(),
+        http_user_agent.as_deref(),
+    )
+    .await
 }
 
 pub async fn proxy_url(
+    State(state): State<AppState>,
     auth: AuthUser,
     headers: HeaderMap,
     Query(query): Query<IptvProxyQuery>,
@@ -521,5 +556,26 @@ pub async fn proxy_url(
     let _permit = iptv_proxy_semaphore().try_acquire().map_err(|_| {
         AppError::ServiceUnavailable("Batas maksimum koneksi proxy IPTV tercapai".into())
     })?;
-    proxy_http_stream(&query.url, &auth.raw_token, &headers).await
+
+    let (http_referrer, http_user_agent) = if let Some(ref ch_id) = query.ch {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT http_referrer, http_user_agent FROM iptv_channels WHERE id = ?",
+        )
+        .bind(ch_id)
+        .fetch_optional(&state.pool)
+        .await?
+        .unwrap_or((None, None))
+    } else {
+        (None, None)
+    };
+
+    proxy_http_stream(
+        &query.url,
+        &auth.raw_token,
+        &headers,
+        query.ch.as_deref(),
+        http_referrer.as_deref(),
+        http_user_agent.as_deref(),
+    )
+    .await
 }

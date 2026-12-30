@@ -7,7 +7,7 @@
   <meta name="description" content="JellyRust Web Player — Streaming Direct Play untuk Movie dan Serial TV dari Armbian STB dan Google Drive." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300a4dc'/%3E%3Cpath d='M12 8.5v15l12-7.5z' fill='%2303131b'/%3E%3C/svg%3E" />
   <title>JellyRust — Media Player</title>
-  <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js"></script>
+  <script id="hlsjs-cdn" defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js" onerror="var s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.18/hls.min.js';document.head.appendChild(s);"></script>
   <style>
     .iptv-chips { display: flex; flex-wrap: nowrap; gap: .45rem; overflow-x: auto; padding-bottom: .35rem; scrollbar-width: thin; }
     .iptv-chip { flex: 0 0 auto; border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04); color: #a4b0c2; border-radius: 999px; padding: .38rem .8rem; font-size: .8rem; font-weight: 600; cursor: pointer; transition: .15s ease; }
@@ -3608,6 +3608,15 @@
       // Open dialog first so Android Chrome attaches the <video> surface immediately inside the tap gesture
       if (!playerDialog.open) playerDialog.showModal();
 
+      // Wait briefly if hls.js script is still loading on slow mobile networks
+      if (!window.Hls) {
+        const deadline = Date.now() + 1500;
+        while (!window.Hls && Date.now() < deadline && state.currentIptv?.id === channel.id) {
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+      if (state.currentIptv?.id !== channel.id) return;
+
       const proxiedUrl = `/Iptv/Channels/${encodeURIComponent(channel.id)}/stream.m3u8?token=${encodeURIComponent(state.token)}`;
       const directUrl = channel.stream_url;
       const isNativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
@@ -3615,34 +3624,35 @@
 
       const stages = [];
       if (hasHlsJs) {
-        stages.push({ mode: "hlsjs", url: proxiedUrl, label: "Live TV · HLS.js (Proxy STB)" });
-        stages.push({ mode: "hlsjs", url: directUrl, label: "Live TV · HLS.js (Direct)" });
+        stages.push({ mode: "hlsjs", url: proxiedUrl, label: "HLS.js (Proxy STB)" });
+        stages.push({ mode: "hlsjs", url: directUrl, label: "HLS.js (Direct)" });
       }
       if (isNativeHls) {
-        stages.push({ mode: "native", url: proxiedUrl, label: "Live TV · Native HLS (Proxy STB)" });
-        stages.push({ mode: "native", url: directUrl, label: "Live TV · Native HLS (Direct)" });
+        stages.push({ mode: "native", url: proxiedUrl, label: "Native HLS (Proxy STB)" });
+        stages.push({ mode: "native", url: directUrl, label: "Native HLS (Direct)" });
       } else if (!hasHlsJs) {
-        stages.push({ mode: "native", url: proxiedUrl, label: "Live TV · Proxy STB" });
-        stages.push({ mode: "native", url: directUrl, label: "Live TV · Direct" });
+        stages.push({ mode: "native", url: proxiedUrl, label: "Proxy STB" });
+        stages.push({ mode: "native", url: directUrl, label: "Direct" });
       }
 
       let stageIndex = 0;
-      let lastReason = "";
+      const diagNotes = [];
 
       const runNextStage = (reason) => {
         if (state.currentIptv?.id !== channel.id) return;
-        if (reason) lastReason = reason;
+        if (reason) diagNotes.push(reason);
         if (state.hls) {
           try { state.hls.destroy(); } catch {}
           state.hls = null;
         }
         if (stageIndex >= stages.length) {
-          showIptvPlayerError(channel, lastReason);
+          const summary = `HLS.js=${hasHlsJs ? "OK" : "NO"}, Native=${isNativeHls ? "OK" : "NO"} · ${diagNotes.join(" | ")}`;
+          showIptvPlayerError(channel, summary);
           return;
         }
 
         const stage = stages[stageIndex++];
-        $("player-tech").textContent = stage.label;
+        $("player-tech").textContent = `Live TV · ${stage.label}`;
 
         if (stage.mode === "hlsjs") {
           let mediaRecoveries = 0;
@@ -3658,9 +3668,14 @@
           });
           state.hls = hls;
 
+          hls.on(window.Hls.Events.MEDIA_ATTACHED, () => {
+            if (state.currentIptv?.id !== channel.id || state.hls !== hls) return;
+            hls.loadSource(stage.url);
+          });
+
           hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-            if (state.currentIptv?.id !== channel.id) return;
-            $("player-tech").textContent = `${stage.label} · Aktif`;
+            if (state.currentIptv?.id !== channel.id || state.hls !== hls) return;
+            $("player-tech").textContent = `Live TV · ${stage.label} · Aktif`;
             tryPlayVideoMobileSafe();
           });
 
@@ -3679,27 +3694,33 @@
               return;
             }
             const code = data.response?.code ? `HTTP ${data.response.code}` : data.details || data.type;
-            runNextStage(`Gagal (${code})`);
+            runNextStage(`${stage.label}: ${code}`);
           });
 
-          hls.loadSource(stage.url);
           hls.attachMedia(videoEl);
         } else {
-          const onNativeErr = () => {
-            videoEl.removeEventListener("playing", onNativePlaying);
-            runNextStage("Native player tidak dapat membuka stream");
-          };
-          const onNativePlaying = () => {
-            videoEl.removeEventListener("error", onNativeErr);
-            if (state.currentIptv?.id === channel.id) {
-              $("player-tech").textContent = `${stage.label} · Aktif`;
-            }
-          };
-          videoEl.addEventListener("error", onNativeErr, { once: true });
-          videoEl.addEventListener("playing", onNativePlaying, { once: true });
-          videoEl.src = stage.url;
+          // Small delay prevents stale MediaSource detach error events from hls.destroy()
+          videoEl.removeAttribute("src");
           videoEl.load();
-          tryPlayVideoMobileSafe();
+          setTimeout(() => {
+            if (state.currentIptv?.id !== channel.id) return;
+            const onNativeErr = () => {
+              videoEl.removeEventListener("playing", onNativePlaying);
+              const errCode = videoEl.error ? `code ${videoEl.error.code}` : "err";
+              runNextStage(`${stage.label}: ${errCode}`);
+            };
+            const onNativePlaying = () => {
+              videoEl.removeEventListener("error", onNativeErr);
+              if (state.currentIptv?.id === channel.id) {
+                $("player-tech").textContent = `Live TV · ${stage.label} · Aktif`;
+              }
+            };
+            videoEl.addEventListener("error", onNativeErr, { once: true });
+            videoEl.addEventListener("playing", onNativePlaying, { once: true });
+            videoEl.src = stage.url;
+            videoEl.load();
+            tryPlayVideoMobileSafe();
+          }, 60);
         }
       };
 

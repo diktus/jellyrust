@@ -33,6 +33,8 @@ pub struct ParsedIptvChannel {
     pub tvg_id: Option<String>,
     pub country: Option<String>,
     pub language: Option<String>,
+    pub http_referrer: Option<String>,
+    pub http_user_agent: Option<String>,
 }
 
 /// Returns true if a library path points to an M3U/IPTV source (HTTP(S) playlist URL or local .m3u/.m3u8 file).
@@ -186,7 +188,7 @@ fn infer_country(explicit: Option<String>, tvg_id: Option<&str>) -> Option<Strin
     None
 }
 
-/// Fast, streaming-friendly M3U / M3U8 playlist parser supporting `iptv-org` `#EXTINF` metadata.
+/// Fast, streaming-friendly M3U / M3U8 playlist parser supporting `iptv-org` `#EXTINF` and `#EXTVLCOPT` metadata.
 pub fn parse_m3u_channels(content: &str) -> Vec<ParsedIptvChannel> {
     let mut channels = Vec::new();
     let mut seen_urls: HashSet<String> = HashSet::new();
@@ -197,6 +199,8 @@ pub fn parse_m3u_channels(content: &str) -> Vec<ParsedIptvChannel> {
     let mut pending_tvg_id: Option<String> = None;
     let mut pending_country: Option<String> = None;
     let mut pending_lang: Option<String> = None;
+    let mut pending_referrer: Option<String> = None;
+    let mut pending_user_agent: Option<String> = None;
 
     for raw_line in content.lines() {
         let line = raw_line.trim().trim_start_matches('\u{feff}');
@@ -211,6 +215,8 @@ pub fn parse_m3u_channels(content: &str) -> Vec<ParsedIptvChannel> {
             let group = extract_attr(line, "group-title");
             let explicit_country = extract_attr(line, "tvg-country");
             let language = extract_attr(line, "tvg-language");
+            let attr_referrer = extract_attr(line, "http-referrer");
+            let attr_ua = extract_attr(line, "http-user-agent");
 
             pending_name = Some(extract_display_name(line));
             pending_cat = normalize_category(group);
@@ -218,6 +224,26 @@ pub fn parse_m3u_channels(content: &str) -> Vec<ParsedIptvChannel> {
             pending_country = infer_country(explicit_country, tvg_id.as_deref());
             pending_tvg_id = tvg_id;
             pending_lang = language;
+            pending_referrer = attr_referrer;
+            pending_user_agent = attr_ua;
+            continue;
+        }
+        if let Some(opt) = line.strip_prefix("#EXTVLCOPT:") {
+            let opt = opt.trim();
+            if let Some(val) = opt
+                .strip_prefix("http-referrer=")
+                .or_else(|| opt.strip_prefix("http-referer="))
+            {
+                let v = val.trim();
+                if !v.is_empty() {
+                    pending_referrer = Some(v.to_string());
+                }
+            } else if let Some(val) = opt.strip_prefix("http-user-agent=") {
+                let v = val.trim();
+                if !v.is_empty() {
+                    pending_user_agent = Some(v.to_string());
+                }
+            }
             continue;
         }
         if line.starts_with('#') {
@@ -235,6 +261,8 @@ pub fn parse_m3u_channels(content: &str) -> Vec<ParsedIptvChannel> {
 
         if !seen_urls.insert(line.to_string()) {
             pending_name = None;
+            pending_referrer = None;
+            pending_user_agent = None;
             continue;
         }
 
@@ -250,6 +278,8 @@ pub fn parse_m3u_channels(content: &str) -> Vec<ParsedIptvChannel> {
             tvg_id: pending_tvg_id.take(),
             country: pending_country.take(),
             language: pending_lang.take(),
+            http_referrer: pending_referrer.take(),
+            http_user_agent: pending_user_agent.take(),
         });
     }
 
@@ -294,7 +324,7 @@ pub async fn check_and_scan_iptv_library(
     .and_then(|(raw,)| serde_json::from_str(&raw).ok())
     .unwrap_or_default();
 
-    let must_scan = force || existing_count.0 == 0;
+    let must_scan = force || existing_count.0 == 0 || !prev_meta.content_hash.starts_with("v2:");
     let trimmed = source.trim();
 
     let (body_bytes, new_etag, new_last_modified) =
@@ -377,7 +407,7 @@ pub async fn check_and_scan_iptv_library(
             (bytes, None, None)
         };
 
-    let content_hash = stable_hex_hash(&body_bytes);
+    let content_hash = format!("v2:{}", stable_hex_hash(&body_bytes));
     if !must_scan && !prev_meta.content_hash.is_empty() && prev_meta.content_hash == content_hash {
         // Save refreshed ETag/Last-Modified even if body hash was identical
         let refreshed_meta = IptvSyncMeta {
@@ -446,8 +476,8 @@ pub async fn check_and_scan_iptv_library(
         sqlx::query(
             r#"
             INSERT INTO iptv_channels (
-                id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, http_referrer, http_user_agent, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&ch_id)
@@ -459,6 +489,8 @@ pub async fn check_and_scan_iptv_library(
         .bind(&ch.tvg_id)
         .bind(&ch.country)
         .bind(&ch.language)
+        .bind(&ch.http_referrer)
+        .bind(&ch.http_user_agent)
         .bind(&now)
         .execute(&mut *tx)
         .await?;
@@ -511,6 +543,8 @@ mod tests {
     fn parses_iptv_org_m3u_entries_categories_and_country() {
         let sample = r#"#EXTM3U
 #EXTINF:-1 tvg-id="RCTI.id@SD" tvg-logo="https://i.imgur.com/rcti.png" group-title="General;Entertainment",RCTI (1080p)
+#EXTVLCOPT:http-referrer=https://www.rctiplus.com/
+#EXTVLCOPT:http-user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64)
 https://example.com/live/rcti/index.m3u8
 #EXTINF:-1 tvg-id="CNNIndonesia.id" tvg-logo="https://i.imgur.com/cnn.png" group-title="News",CNN Indonesia
 https://example.com/live/cnnid/master.m3u8
@@ -526,6 +560,14 @@ https://example.com/live/fallback.m3u8
         assert_eq!(channels[0].category, "General");
         assert_eq!(channels[0].country.as_deref(), Some("ID"));
         assert_eq!(
+            channels[0].http_referrer.as_deref(),
+            Some("https://www.rctiplus.com/")
+        );
+        assert_eq!(
+            channels[0].http_user_agent.as_deref(),
+            Some("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
+        );
+        assert_eq!(
             channels[0].logo_url.as_deref(),
             Some("https://i.imgur.com/rcti.png")
         );
@@ -533,6 +575,7 @@ https://example.com/live/fallback.m3u8
         assert_eq!(channels[1].name, "CNN Indonesia");
         assert_eq!(channels[1].category, "News");
         assert_eq!(channels[1].country.as_deref(), Some("ID"));
+        assert_eq!(channels[1].http_referrer, None);
 
         assert_eq!(channels[2].category, "Sports");
         assert_eq!(channels[2].country.as_deref(), Some("US"));

@@ -13,13 +13,19 @@ const LANDING_HTML: &str = include_str!("landing.html");
 const WEB_PLAYER_HTML: &str = include_str!("web_player.html");
 
 /// Serves the full Jellyfin-style embedded WebUI player (`/web`, `/player`, and browser `GET /`).
-pub async fn web_player() -> Html<&'static str> {
-    Html(WEB_PLAYER_HTML)
+pub async fn web_player() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
+        Html(WEB_PLAYER_HTML),
+    )
 }
 
 /// Serves the lightweight STB admin/Google Drive setup page (`/admin`).
-pub async fn admin_page() -> Html<&'static str> {
-    Html(LANDING_HTML)
+pub async fn admin_page() -> impl IntoResponse {
+    (
+        [(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
+        Html(LANDING_HTML),
+    )
 }
 
 /// Root handler (`GET /`): serves the Jellyfin-style WebUI player for browsers,
@@ -32,7 +38,11 @@ pub async fn index(State(state): State<AppState>, headers: HeaderMap) -> Respons
         .unwrap_or(false);
 
     if wants_html {
-        return Html(WEB_PLAYER_HTML).into_response();
+        return (
+            [(header::CACHE_CONTROL, "no-store, no-cache, must-revalidate")],
+            Html(WEB_PLAYER_HTML),
+        )
+            .into_response();
     }
 
     Json(json!({

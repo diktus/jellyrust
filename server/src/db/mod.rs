@@ -210,6 +210,8 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
             tvg_id TEXT,
             country TEXT,
             language TEXT,
+            http_referrer TEXT,
+            http_user_agent TEXT,
             updated_at TEXT NOT NULL,
             FOREIGN KEY (library_id) REFERENCES libraries(id) ON DELETE CASCADE
         );
@@ -217,6 +219,9 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
     )
     .execute(pool)
     .await?;
+
+    ensure_column(pool, "iptv_channels", "http_referrer", "TEXT").await?;
+    ensure_column(pool, "iptv_channels", "http_user_agent", "TEXT").await?;
 
     sqlx::query(
         "CREATE INDEX IF NOT EXISTS idx_iptv_channels_lib_cat ON iptv_channels(library_id, category, name);",
