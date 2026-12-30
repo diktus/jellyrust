@@ -92,6 +92,7 @@ interface JellyRustApi {
         @Query("country") country: String? = null,
         @Query("search") search: String? = null,
         @Query("hide_offline") hideOffline: Boolean? = null,
+        @Query("online_only") onlineOnly: Boolean? = null,
         @Query("limit") limit: Int = 120,
         @Query("offset") offset: Int = 0,
     ): dev.jellyrust.android.data.model.IptvChannelsResponse

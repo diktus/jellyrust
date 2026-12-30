@@ -142,6 +142,7 @@ fun PlayerScreen(
     onClose: () -> Unit,
     liveStreamUrl: String? = null,
     liveChannelId: String? = null,
+    liveHeaders: Map<String, String> = emptyMap(),
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -312,7 +313,7 @@ fun PlayerScreen(
     LaunchedEffect(item.id, liveStreamUrl, streamMode) {
         if (!liveStreamUrl.isNullOrBlank()) {
             activeItem = item
-            manager.loadLiveStream(liveStreamUrl)
+            manager.loadLiveStream(liveStreamUrl, liveHeaders)
             return@LaunchedEffect
         }
         // Fetch fresh item state from server so resume position & latest subtitles reflect other devices

@@ -356,10 +356,23 @@ pub struct IptvChannelDto {
     #[serde(default)]
     pub language: Option<String>,
     #[serde(default)]
+    pub http_referrer: Option<String>,
+    #[serde(default)]
+    pub http_user_agent: Option<String>,
+    #[serde(default)]
     pub status: Option<String>,
     #[serde(default)]
     pub last_checked_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub now_playing: Option<String>,
     pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IptvEpgProgramDto {
+    pub start: DateTime<Utc>,
+    pub stop: DateTime<Utc>,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

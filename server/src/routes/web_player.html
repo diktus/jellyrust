@@ -2202,6 +2202,7 @@
       let selectedCountry = "";
       let searchQuery = "";
       let hideOffline = false;
+      let onlineOnly = false;
       let offset = 0;
       const pageSize = 120;
       let loadedChannels = [];
@@ -2224,6 +2225,10 @@
             <select id="iptv-country" class="select" style="width:auto; min-width:135px; padding:.42rem .75rem; font-size:.84rem;" aria-label="Filter Negara">
               <option value="">Semua Negara</option>
             </select>
+            <label class="row" style="gap:.35rem; font-size:.8rem; color:var(--ink-secondary); cursor:pointer; padding:.38rem .65rem; border:1px solid var(--border); border-radius:10px; background:var(--surface);">
+              <input id="iptv-online-only" type="checkbox" />
+              <span>Hanya Online</span>
+            </label>
             <label class="row" style="gap:.35rem; font-size:.8rem; color:var(--ink-secondary); cursor:pointer; padding:.38rem .65rem; border:1px solid var(--border); border-radius:10px; background:var(--surface);">
               <input id="iptv-hide-offline" type="checkbox" />
               <span>Sembunyikan Offline</span>
@@ -2249,7 +2254,8 @@
         if (selectedCategory) params.set("category", selectedCategory);
         if (selectedCountry) params.set("country", selectedCountry);
         if (searchQuery) params.set("search", searchQuery);
-        if (hideOffline) params.set("hide_offline", "true");
+        if (onlineOnly) params.set("online_only", "true");
+        else if (hideOffline) params.set("hide_offline", "true");
         params.set("limit", String(pageSize));
         params.set("offset", String(offset));
 
@@ -2288,7 +2294,12 @@
 
         const grid = $("iptv-grid");
         if (loadedChannels.length === 0) {
-          grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><strong>Belum ada channel ditemukan</strong><span>${totalCount === 0 && !searchQuery && !selectedCategory && !hideOffline ? 'Klik "Update Channel" atau tunggu auto-scan selesai mengunduh daftar iptv-org.' : "Coba ganti kategori, negara, atau matikan filter Sembunyikan Offline."}</span></div>`;
+          const emptyHint = onlineOnly
+            ? 'Belum ada channel berstatus ONLINE untuk filter ini. Pilih negara (mis. ID) lalu klik "Cek Status", atau matikan filter Hanya Online.'
+            : (totalCount === 0 && !searchQuery && !selectedCategory && !hideOffline
+              ? 'Klik "Update Channel" atau tunggu auto-scan selesai mengunduh daftar playlist IPTV.'
+              : "Coba ganti kategori, negara, atau matikan filter Sembunyikan Offline.");
+          grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><strong>Belum ada channel ditemukan</strong><span>${emptyHint}</span></div>`;
         } else {
           grid.innerHTML = "";
           for (const ch of loadedChannels) {
@@ -2311,6 +2322,7 @@
                   <span>· ${esc(ch.category)}</span>
                   ${ch.country ? `<span>· ${esc(ch.country)}</span>` : ""}
                 </div>
+                ${ch.now_playing ? `<div style="font-size:.74rem; color:var(--ink-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:.15rem;" title="${esc(ch.now_playing)}">📺 ${esc(ch.now_playing)}</div>` : ""}
               </div>`;
             card.onclick = () => startIptvPlayback(ch);
             grid.appendChild(card);
@@ -2336,8 +2348,20 @@
         selectedCategory = "";
         fetchPage(false);
       };
+      $("iptv-online-only").onchange = (e) => {
+        onlineOnly = e.target.checked;
+        if (onlineOnly) {
+          hideOffline = false;
+          $("iptv-hide-offline").checked = false;
+        }
+        fetchPage(false);
+      };
       $("iptv-hide-offline").onchange = (e) => {
         hideOffline = e.target.checked;
+        if (hideOffline) {
+          onlineOnly = false;
+          $("iptv-online-only").checked = false;
+        }
         fetchPage(false);
       };
       $("iptv-more-btn").onclick = () => fetchPage(true);
@@ -2826,6 +2850,64 @@
                 <button type="button" id="adm-sched-check" class="btn btn-secondary btn-sm">Cek Perubahan Sekarang</button>
               </form>
               <div id="adm-sched-msg" class="status-text"></div>
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border); margin:.55rem 0;" />
+            <div style="display:grid; gap:.55rem;">
+              <div class="row" style="justify-content:space-between;">
+                <h3 style="margin:0; font-size:.98rem;">Auto Health-Check IPTV Terjadwal</h3>
+                <span id="adm-iptv-hc-badge" class="pill">Memuat...</span>
+              </div>
+              <p style="margin:0; font-size:.82rem; color:var(--ink-muted);">
+                Otomatis mengetes channel IPTV negara pilihan (default <code>ID</code>) secara berkala di latar belakang sehingga channel mati langsung bertanda <strong>OFFLINE</strong> dan mudah disaring.
+              </p>
+              <form id="adm-iptv-hc-form" class="row" style="flex-wrap:wrap; gap:.55rem; align-items:center;">
+                <label class="row" style="gap:.4rem; cursor:pointer; font-size:.86rem;">
+                  <input id="adm-iptv-hc-enabled" type="checkbox" checked />
+                  <span>Aktifkan Auto-Cek</span>
+                </label>
+                <select id="adm-iptv-hc-country" class="select" style="width:auto; min-width:155px;" aria-label="Negara Target Health-Check">
+                  <option value="ID" selected>Indonesia (ID)</option>
+                  <option value="MY">Malaysia (MY)</option>
+                  <option value="SG">Singapura (SG)</option>
+                  <option value="US">Amerika Serikat (US)</option>
+                  <option value="GB">Inggris (GB)</option>
+                  <option value="">Semua Negara (Prioritas ID)</option>
+                </select>
+                <select id="adm-iptv-hc-interval" class="select" style="width:auto; min-width:165px;" aria-label="Interval Auto Health-Check">
+                  <option value="30">Setiap 30 menit</option>
+                  <option value="60" selected>Setiap 60 menit</option>
+                  <option value="180">Setiap 3 jam</option>
+                  <option value="360">Setiap 6 jam</option>
+                  <option value="720">Setiap 12 jam</option>
+                </select>
+                <button type="submit" class="btn btn-primary btn-sm">Simpan Jadwal</button>
+                <button type="button" id="adm-iptv-hc-now" class="btn btn-secondary btn-sm">Cek Sekarang</button>
+              </form>
+              <div id="adm-iptv-hc-msg" class="status-text"></div>
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border); margin:.55rem 0;" />
+            <div style="display:grid; gap:.55rem;">
+              <h3 style="margin:0; font-size:.98rem;">Upload File Playlist <code>.m3u</code> / <code>.m3u8</code> Lokal</h3>
+              <p style="margin:0; font-size:.82rem; color:var(--ink-muted);">
+                Punya file playlist <code>.m3u</code> sendiri di HP atau laptop? Upload langsung ke STB untuk ditambahkan sebagai library IPTV terpisah.
+              </p>
+              <form id="adm-iptv-upload-form" class="row" style="flex-wrap:wrap; gap:.55rem; align-items:center;">
+                <input id="adm-iptv-up-name" class="input" style="flex:1; min-width:170px;" placeholder="Nama Library (mis. TV Lokal Saya)" required />
+                <input id="adm-iptv-up-file" class="input" type="file" accept=".m3u,.m3u8,text/plain" style="flex:1; min-width:200px; padding:.38rem .55rem;" required />
+                <button type="submit" id="adm-iptv-up-btn" class="btn btn-primary btn-sm">Upload &amp; Scan</button>
+              </form>
+              <div id="adm-iptv-up-msg" class="status-text"></div>
+            </div>
+
+            <hr style="border:none; border-top:1px solid var(--border); margin:.55rem 0;" />
+            <div style="display:grid; gap:.55rem;">
+              <h3 style="margin:0; font-size:.98rem;">Sumber IPTV Publik Rekomendasi (FTA Resmi — 1 Klik Tambah)</h3>
+              <p style="margin:0; font-size:.82rem; color:var(--ink-muted);">
+                Daftar playlist publik bebas DRM yang terverifikasi. Klik <strong>+ Tambah &amp; Scan</strong> untuk menambahkan sumber tambahan ke STB.
+              </p>
+              <ul id="adm-iptv-presets" class="item-list"></ul>
             </div>
           </section>
 
@@ -3439,10 +3521,191 @@
         showToast("Debug log dibersihkan");
       };
 
+      const paintIptvHealth = (st) => {
+        const badge = $("adm-iptv-hc-badge");
+        const enEl = $("adm-iptv-hc-enabled");
+        const cEl = $("adm-iptv-hc-country");
+        const iEl = $("adm-iptv-hc-interval");
+        const msgEl = $("adm-iptv-hc-msg");
+        if (!badge || !enEl || !cEl || !iEl || !msgEl) return;
+
+        enEl.checked = Boolean(st.enabled);
+        const targetC = (st.country || "").toUpperCase();
+        if (targetC && !Array.from(cEl.options).some((o) => o.value === targetC)) {
+          const opt = document.createElement("option");
+          opt.value = targetC;
+          opt.textContent = targetC;
+          cEl.appendChild(opt);
+        }
+        cEl.value = targetC;
+        const mins = Number(st.interval_mins || 60);
+        if (!Array.from(iEl.options).some((o) => Number(o.value) === mins)) {
+          const opt = document.createElement("option");
+          opt.value = String(mins);
+          opt.textContent = `Setiap ${mins} menit`;
+          iEl.appendChild(opt);
+        }
+        iEl.value = String(mins);
+
+        if (st.enabled) {
+          badge.textContent = `Aktif · ${targetC || "ALL"} · tiap ${mins}m`;
+          badge.className = "pill ok";
+        } else {
+          badge.textContent = "Nonaktif";
+          badge.className = "pill";
+        }
+
+        if (st.last_run) {
+          const ts = new Date(st.last_run.checked_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+          msgEl.textContent = `Terakhir dicek (${ts}, ${st.last_run.country || "ALL"}): ${st.last_run.online} online, ${st.last_run.offline} offline dari ${st.last_run.checked} channel.`;
+        } else {
+          msgEl.textContent = "Belum pernah dijalankan — akan berjalan otomatis 45 detik setelah STB menyala atau klik Cek Sekarang.";
+        }
+      };
+
+      const loadIptvHealthConfig = async () => {
+        try {
+          const st = await api("/Iptv/HealthCheck/Config");
+          paintIptvHealth(st);
+        } catch (e) {
+          if ($("adm-iptv-hc-badge")) $("adm-iptv-hc-badge").textContent = "Tidak tersedia";
+        }
+      };
+
+      $("adm-iptv-hc-form").onsubmit = async (e) => {
+        e.preventDefault();
+        $("adm-iptv-hc-msg").textContent = "Menyimpan jadwal auto health-check IPTV...";
+        try {
+          const st = await api("/Iptv/HealthCheck/Config", {
+            method: "PUT",
+            body: JSON.stringify({
+              enabled: $("adm-iptv-hc-enabled").checked,
+              country: $("adm-iptv-hc-country").value,
+              interval_mins: Number($("adm-iptv-hc-interval").value),
+              max_channels: 200,
+            }),
+          });
+          paintIptvHealth(st);
+          showToast(st.enabled ? `Auto Health-Check IPTV aktif (${st.country || "ALL"}, tiap ${st.interval_mins} menit).` : "Auto Health-Check IPTV dinonaktifkan.");
+        } catch (err) {
+          $("adm-iptv-hc-msg").textContent = `Gagal menyimpan: ${err.message}`;
+        }
+      };
+
+      $("adm-iptv-hc-now").onclick = async () => {
+        const btn = $("adm-iptv-hc-now");
+        btn.disabled = true;
+        btn.textContent = "Mengecek...";
+        const c = $("adm-iptv-hc-country").value || null;
+        $("adm-iptv-hc-msg").textContent = `Sedang mengecek channel ${c || "semua negara"} (maks. 200 channel)...`;
+        try {
+          const rep = await api("/Iptv/CheckStatus", {
+            method: "POST",
+            body: JSON.stringify({ country: c, limit: 200 }),
+          });
+          showToast(`Cek status selesai: ${rep.online} online, ${rep.offline} offline (dari ${rep.checked} channel).`);
+          await loadIptvHealthConfig();
+        } catch (err) {
+          $("adm-iptv-hc-msg").textContent = `Gagal cek status: ${err.message}`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Cek Sekarang";
+        }
+      };
+
+      $("adm-iptv-upload-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const fileInput = $("adm-iptv-up-file");
+        const nameInput = $("adm-iptv-up-name");
+        const btn = $("adm-iptv-up-btn");
+        const msg = $("adm-iptv-up-msg");
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) { msg.textContent = "Pilih file .m3u / .m3u8 terlebih dahulu."; return; }
+        if (file.size > 16 * 1024 * 1024) { msg.textContent = "Ukuran file melebihi batas 16 MB."; return; }
+
+        btn.disabled = true;
+        btn.textContent = "Mengunggah...";
+        msg.textContent = `Membaca & mengunggah ${file.name}...`;
+        try {
+          const content = await file.text();
+          const res = await api("/Iptv/Upload", {
+            method: "POST",
+            body: JSON.stringify({
+              name: nameInput.value.trim(),
+              filename: file.name,
+              content,
+            }),
+          });
+          msg.textContent = `Berhasil! Library "${res.library.name}" ditambahkan (${res.scan.scanned_files} channel terindeks).`;
+          showToast(`Playlist ${res.library.name} siap (${res.scan.scanned_files} channel)`);
+          $("adm-iptv-upload-form").reset();
+          await refreshCatalog();
+          paintLibs();
+          loadIptvPresets();
+        } catch (err) {
+          msg.textContent = `Gagal upload: ${err.message}`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "Upload & Scan";
+        }
+      };
+
+      const loadIptvPresets = async () => {
+        const ul = $("adm-iptv-presets");
+        if (!ul) return;
+        try {
+          const presets = await api("/Iptv/Presets");
+          const existingUrls = new Set(state.libraries.map((l) => (l.path || "").trim().toLowerCase()));
+          ul.innerHTML = "";
+          presets.forEach((p) => {
+            const added = existingUrls.has(p.url.trim().toLowerCase());
+            const li = document.createElement("li");
+            li.innerHTML = `
+              <div style="display:grid; gap:.15rem;">
+                <span><strong>${esc(p.name)}</strong> <span class="pill accent">${esc(p.region)}</span></span>
+                <span style="font-size:.78rem; color:var(--ink-muted);">${esc(p.description)}</span>
+                <code style="font-size:.74rem; opacity:.85;">${esc(p.url)}</code>
+              </div>
+              <div class="row">
+                ${added
+                  ? `<span class="pill ok">✓ Sudah Ada</span>`
+                  : `<button type="button" class="btn btn-secondary btn-sm" data-add-preset>+ Tambah &amp; Scan</button>`}
+              </div>`;
+            const addBtn = li.querySelector("[data-add-preset]");
+            if (addBtn) {
+              addBtn.onclick = async () => {
+                addBtn.disabled = true;
+                addBtn.textContent = "Mengunduh...";
+                try {
+                  const lib = await api("/Libraries", {
+                    method: "POST",
+                    body: JSON.stringify({ name: p.name, path: p.url, kind: "iptv" }),
+                  });
+                  const rep = await api(`/Libraries/${encodeURIComponent(lib.id)}/Scan`, { method: "POST" });
+                  showToast(`${p.name} ditambahkan (${rep.scanned_files} channel)!`);
+                  await refreshCatalog();
+                  paintLibs();
+                  loadIptvPresets();
+                } catch (err) {
+                  showToast(`Gagal menambah preset: ${err.message}`);
+                  addBtn.disabled = false;
+                  addBtn.textContent = "+ Tambah & Scan";
+                }
+              };
+            }
+            ul.appendChild(li);
+          });
+        } catch {
+          ul.innerHTML = `<li style="color:var(--ink-muted);">Gagal memuat daftar preset IPTV.</li>`;
+        }
+      };
+
       loadGd(false);
       loadTmdb();
       loadUsers();
       loadScheduler();
+      loadIptvHealthConfig();
+      loadIptvPresets();
       if (initialTab === "logs") loadDebugLogs();
       paintLibs();
     }
@@ -3852,7 +4115,7 @@
       state.playQueue = [];
       clearInterval(state.progressTimer);
 
-      const subtitleLine = `LIVE TV · ${channel.category}${channel.country ? ` · ${channel.country}` : ""}`;
+      const subtitleLine = `LIVE TV · ${channel.category}${channel.country ? ` · ${channel.country}` : ""}${channel.now_playing ? ` · ${channel.now_playing}` : ""}`;
       $("player-title").textContent = channel.name;
       $("player-sub").textContent = subtitleLine;
       $("player-tech").textContent = "Menghubungkan siaran Live TV...";

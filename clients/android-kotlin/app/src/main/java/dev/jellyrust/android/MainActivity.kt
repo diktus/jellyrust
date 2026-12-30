@@ -146,6 +146,7 @@ private data class ActivePlayback(
     val queue: List<MediaItemDto> = emptyList(),
     val liveStreamUrl: String? = null,
     val liveChannelId: String? = null,
+    val liveHeaders: Map<String, String> = emptyMap(),
 )
 
 @Composable
@@ -188,6 +189,7 @@ private fun JellyRustAndroidApp(
     var iptvSelectedCountry by remember { mutableStateOf("") }
     var iptvSearchQuery by remember { mutableStateOf("") }
     var iptvHideOffline by remember { mutableStateOf(false) }
+    var iptvOnlineOnly by remember { mutableStateOf(false) }
     var isLoadingIptv by remember { mutableStateOf(false) }
     var iptvHasLoaded by remember { mutableStateOf(false) }
     var iptvError by remember { mutableStateOf<String?>(null) }
@@ -215,6 +217,7 @@ private fun JellyRustAndroidApp(
                     country = iptvSelectedCountry.takeIf { it.isNotBlank() },
                     search = iptvSearchQuery.trim().takeIf { it.isNotBlank() },
                     hideOffline = iptvHideOffline,
+                    onlineOnly = iptvOnlineOnly,
                     limit = 120,
                     offset = offset,
                 )
@@ -300,7 +303,7 @@ private fun JellyRustAndroidApp(
     }
 
     // Load & filter Live TV (IPTV) channels when Live TV tab or filters change
-    LaunchedEffect(activeTab, currentUser, iptvSelectedCategory, iptvSelectedCountry, iptvSearchQuery, iptvHideOffline) {
+    LaunchedEffect(activeTab, currentUser, iptvSelectedCategory, iptvSelectedCountry, iptvSearchQuery, iptvHideOffline, iptvOnlineOnly) {
         if (currentUser == null || activeTab != MainTab.IPTV) return@LaunchedEffect
         if (iptvSearchQuery.isNotBlank()) {
             delay(280)
@@ -400,6 +403,7 @@ private fun JellyRustAndroidApp(
                 },
                 liveStreamUrl = pb.liveStreamUrl,
                 liveChannelId = pb.liveChannelId,
+                liveHeaders = pb.liveHeaders,
             )
         }
 
@@ -473,6 +477,7 @@ private fun JellyRustAndroidApp(
                 iptvSelectedCountry = iptvSelectedCountry,
                 iptvSearchQuery = iptvSearchQuery,
                 iptvHideOffline = iptvHideOffline,
+                iptvOnlineOnly = iptvOnlineOnly,
                 isLoadingIptv = isLoadingIptv,
                 iptvHasLoaded = iptvHasLoaded,
                 iptvError = iptvError,
@@ -504,7 +509,14 @@ private fun JellyRustAndroidApp(
                 onIptvCategoryChange = { cat -> iptvSelectedCategory = cat },
                 onIptvCountryChange = { country -> iptvSelectedCountry = country },
                 onIptvSearchChange = { q -> iptvSearchQuery = q },
-                onIptvHideOfflineChange = { hide -> iptvHideOffline = hide },
+                onIptvHideOfflineChange = { hide ->
+                    iptvHideOffline = hide
+                    if (hide) iptvOnlineOnly = false
+                },
+                onIptvOnlineOnlyChange = { only ->
+                    iptvOnlineOnly = only
+                    if (only) iptvHideOffline = false
+                },
                 onIptvLoadMore = { loadIptvChannels(append = true) },
                 onIptvRetry = { loadIptvChannels(append = false) },
                 onPlayIptvChannel = { ch ->
@@ -513,6 +525,7 @@ private fun JellyRustAndroidApp(
                         resume = false,
                         liveStreamUrl = ch.streamUrl,
                         liveChannelId = ch.id,
+                        liveHeaders = ch.liveHeaders(),
                     )
                 },
                 onCheckIptvStatus = {

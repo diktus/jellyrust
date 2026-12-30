@@ -10,7 +10,8 @@ use axum::{
 use chrono::{DateTime, Utc};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use jellyrust_core::{
-    IptvCategoryDto, IptvChannelDto, IptvChannelsResponse, IptvHealthCheckResponse,
+    IptvCategoryDto, IptvChannelDto, IptvChannelsResponse, IptvHealthCheckResponse, LibraryDto,
+    LibraryKind,
 };
 use reqwest::{Client, Url};
 use serde::Deserialize;
@@ -29,6 +30,7 @@ pub struct IptvCategoriesQuery {
     pub library_id: Option<String>,
     pub country: Option<String>,
     pub hide_offline: Option<bool>,
+    pub online_only: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -38,6 +40,7 @@ pub struct IptvChannelsQuery {
     pub country: Option<String>,
     pub search: Option<String>,
     pub hide_offline: Option<bool>,
+    pub online_only: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -62,6 +65,13 @@ pub struct IptvHealthCheckRequest {
     pub limit: Option<i64>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct UploadIptvM3uRequest {
+    pub name: String,
+    pub filename: Option<String>,
+    pub content: String,
+}
+
 #[derive(Debug, FromRow)]
 struct ChannelRow {
     id: String,
@@ -73,6 +83,8 @@ struct ChannelRow {
     tvg_id: Option<String>,
     country: Option<String>,
     language: Option<String>,
+    http_referrer: Option<String>,
+    http_user_agent: Option<String>,
     status: Option<String>,
     last_checked_at: Option<String>,
     updated_at: String,
@@ -98,8 +110,11 @@ impl From<ChannelRow> for IptvChannelDto {
             tvg_id: r.tvg_id,
             country: r.country,
             language: r.language,
+            http_referrer: r.http_referrer,
+            http_user_agent: r.http_user_agent,
             status: r.status,
             last_checked_at,
+            now_playing: None,
             updated_at,
         }
     }
@@ -110,6 +125,7 @@ async fn fetch_categories(
     library_id: Option<&str>,
     country: Option<&str>,
     hide_offline: bool,
+    online_only: bool,
 ) -> AppResult<Vec<IptvCategoryDto>> {
     let mut qb: QueryBuilder<Sqlite> =
         QueryBuilder::new("SELECT category, COUNT(*) AS cnt FROM iptv_channels WHERE 1=1");
@@ -120,7 +136,9 @@ async fn fetch_categories(
         qb.push(" AND UPPER(country) = ")
             .push_bind(c.trim().to_uppercase());
     }
-    if hide_offline {
+    if online_only {
+        qb.push(" AND LOWER(COALESCE(status, '')) = 'online'");
+    } else if hide_offline {
         qb.push(" AND COALESCE(status, '') != 'offline'");
     }
     qb.push(" GROUP BY category ORDER BY category COLLATE NOCASE ASC");
@@ -161,6 +179,7 @@ pub async fn list_categories(
         query.library_id.as_deref(),
         query.country.as_deref(),
         query.hide_offline.unwrap_or(false),
+        query.online_only.unwrap_or(false),
     )
     .await?;
     Ok(Json(cats))
@@ -173,6 +192,7 @@ pub async fn list_channels(
 ) -> AppResult<Json<IptvChannelsResponse>> {
     let limit = query.limit.unwrap_or(120).clamp(1, 500);
     let offset = query.offset.unwrap_or(0).max(0);
+    let online_only = query.online_only.unwrap_or(false);
     let hide_offline = query.hide_offline.unwrap_or(false);
 
     let lib_filter = query
@@ -210,7 +230,9 @@ pub async fn list_channels(
     if let Some(ref c) = country_filter {
         count_qb.push(" AND UPPER(country) = ").push_bind(c);
     }
-    if hide_offline {
+    if online_only {
+        count_qb.push(" AND LOWER(COALESCE(status, '')) = 'online'");
+    } else if hide_offline {
         count_qb.push(" AND COALESCE(status, '') != 'offline'");
     }
     if let Some(ref pat) = search_pattern {
@@ -227,7 +249,7 @@ pub async fn list_channels(
 
     // Fetch paginated channels (prefer Indonesia first, then online > unknown > offline)
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, status, last_checked_at, updated_at FROM iptv_channels WHERE 1=1",
+        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, http_referrer, http_user_agent, status, last_checked_at, updated_at FROM iptv_channels WHERE 1=1",
     );
     if let Some(lib_id) = lib_filter {
         qb.push(" AND library_id = ").push_bind(lib_id);
@@ -238,7 +260,9 @@ pub async fn list_channels(
     if let Some(ref c) = country_filter {
         qb.push(" AND UPPER(country) = ").push_bind(c);
     }
-    if hide_offline {
+    if online_only {
+        qb.push(" AND LOWER(COALESCE(status, '')) = 'online'");
+    } else if hide_offline {
         qb.push(" AND COALESCE(status, '') != 'offline'");
     }
     if let Some(ref pat) = search_pattern {
@@ -260,9 +284,26 @@ pub async fn list_channels(
     .push_bind(offset);
 
     let rows: Vec<ChannelRow> = qb.build_query_as().fetch_all(&state.pool).await?;
-    let channels: Vec<IptvChannelDto> = rows.into_iter().map(Into::into).collect();
+    let mut channels: Vec<IptvChannelDto> = rows.into_iter().map(Into::into).collect();
 
-    let categories = fetch_categories(&state, lib_filter, country_filter.as_deref(), hide_offline).await?;
+    // Attach current EPG programme title ("Sedang Tayang") in a single batched query
+    let tvg_ids: Vec<String> = channels.iter().filter_map(|c| c.tvg_id.clone()).collect();
+    if let Ok(epg_map) = crate::iptv::epg::lookup_now_playing_map(&state.pool, &tvg_ids).await {
+        for ch in &mut channels {
+            if let Some(ref tid) = ch.tvg_id {
+                ch.now_playing = epg_map.get(tid).cloned();
+            }
+        }
+    }
+
+    let categories = fetch_categories(
+        &state,
+        lib_filter,
+        country_filter.as_deref(),
+        hide_offline,
+        online_only,
+    )
+    .await?;
     let countries = fetch_countries(&state, lib_filter).await?;
 
     Ok(Json(IptvChannelsResponse {
@@ -279,7 +320,7 @@ pub async fn get_channel(
     Path(id): Path<String>,
 ) -> AppResult<Json<IptvChannelDto>> {
     let row = sqlx::query_as::<_, ChannelRow>(
-        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, status, last_checked_at, updated_at FROM iptv_channels WHERE id = ?",
+        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, http_referrer, http_user_agent, status, last_checked_at, updated_at FROM iptv_channels WHERE id = ?",
     )
     .bind(&id)
     .fetch_optional(&state.pool)
@@ -288,7 +329,32 @@ pub async fn get_channel(
     let Some(row) = row else {
         return Err(AppError::NotFound("IPTV channel not found".into()));
     };
-    Ok(Json(row.into()))
+    let mut dto: IptvChannelDto = row.into();
+    if let Some(ref tid) = dto.tvg_id {
+        if let Ok(map) =
+            crate::iptv::epg::lookup_now_playing_map(&state.pool, std::slice::from_ref(tid)).await
+        {
+            dto.now_playing = map.get(tid).cloned();
+        }
+    }
+    Ok(Json(dto))
+}
+
+pub async fn get_channel_epg(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(id): Path<String>,
+) -> AppResult<Json<Vec<jellyrust_core::IptvEpgProgramDto>>> {
+    let row: Option<(Option<String>,)> =
+        sqlx::query_as("SELECT tvg_id FROM iptv_channels WHERE id = ?")
+            .bind(&id)
+            .fetch_optional(&state.pool)
+            .await?;
+    let Some((Some(tvg_id),)) = row else {
+        return Ok(Json(Vec::new()));
+    };
+    let list = crate::iptv::epg::get_channel_epg(&state.pool, &tvg_id).await?;
+    Ok(Json(list))
 }
 
 fn validate_public_stream_url(raw: &str) -> AppResult<Url> {
@@ -682,33 +748,27 @@ pub async fn report_channel_status(
     Ok(Json(json!({ "id": id, "status": norm })))
 }
 
-/// Admin-triggered lightweight batch health check (up to 250 channels matching current filters,
-/// bounded concurrency 12, 4s connect / 6s total timeout — safe for 1 GB RAM STB).
-pub async fn check_channels_status(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Json(req): Json<IptvHealthCheckRequest>,
-) -> AppResult<Json<IptvHealthCheckResponse>> {
-    if !auth.is_admin {
-        return Err(AppError::Forbidden("Admin privileges required".into()));
-    }
-    let limit = req.limit.unwrap_or(200).clamp(1, 250);
-
-    let lib_filter = req.library_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
-    let cat_filter = req
-        .category
-        .as_deref()
+/// Shared lightweight batch health check (bounded concurrency, 4s connect / 6s total timeout — safe for 1 GB RAM STB).
+pub async fn run_health_check_batch(
+    pool: &sqlx::SqlitePool,
+    library_id: Option<&str>,
+    country: Option<&str>,
+    category: Option<&str>,
+    search: Option<&str>,
+    limit: i64,
+    concurrency: usize,
+    source_label: &str,
+) -> AppResult<IptvHealthCheckResponse> {
+    let limit = limit.clamp(1, 250);
+    let lib_filter = library_id.map(str::trim).filter(|s| !s.is_empty());
+    let cat_filter = category
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all") && !s.eq_ignore_ascii_case("semua"));
-    let country_filter = req
-        .country
-        .as_deref()
+    let country_filter = country
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all") && !s.eq_ignore_ascii_case("semua"))
         .map(|s| s.to_uppercase());
-    let search_pattern = req
-        .search
-        .as_deref()
+    let search_pattern = search
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(|s| format!("%{s}%"));
@@ -742,15 +802,23 @@ pub async fn check_channels_status(
     .push_bind(limit);
 
     let targets: Vec<(String, String, Option<String>, Option<String>)> =
-        qb.build_query_as().fetch_all(&state.pool).await?;
+        qb.build_query_as().fetch_all(pool).await?;
 
     let total = targets.len();
+    if total == 0 {
+        return Ok(IptvHealthCheckResponse {
+            checked: 0,
+            online: 0,
+            offline: 0,
+        });
+    }
+
+    let country_label = country_filter.as_deref().unwrap_or("ALL");
     crate::debug_log::push(
         "iptv",
         "INFO",
         format!(
-            "Mulai cek status {total} channel IPTV (country={}, category={})",
-            country_filter.as_deref().unwrap_or("ALL"),
+            "[{source_label}] Mulai cek status {total} channel IPTV (country={country_label}, category={})",
             cat_filter.unwrap_or("ALL")
         ),
     );
@@ -760,7 +828,7 @@ pub async fn check_channels_status(
             let ok = probe_single_channel(&url, ref_h.as_deref(), ua_h.as_deref()).await;
             (id, ok)
         })
-        .buffer_unordered(12)
+        .buffer_unordered(concurrency.clamp(2, 16))
         .collect()
         .await;
 
@@ -768,7 +836,7 @@ pub async fn check_channels_status(
     let mut online = 0usize;
     let mut offline = 0usize;
 
-    let mut tx = state.pool.begin().await?;
+    let mut tx = pool.begin().await?;
     for (id, ok) in &results {
         let st = if *ok {
             online += 1;
@@ -786,17 +854,196 @@ pub async fn check_channels_status(
     }
     tx.commit().await?;
 
+    let _ = crate::iptv::save_health_check_last_run(
+        pool,
+        &crate::iptv::IptvHealthCheckLastRun {
+            checked_at: now,
+            country: country_label.to_string(),
+            checked: total,
+            online,
+            offline,
+        },
+    )
+    .await;
+
     crate::debug_log::push(
         "iptv",
         "INFO",
-        format!("Cek status IPTV selesai: {total} dicek ({online} online, {offline} offline)"),
+        format!("[{source_label}] Cek status IPTV selesai: {total} dicek ({online} online, {offline} offline)"),
     );
 
-    Ok(Json(IptvHealthCheckResponse {
+    Ok(IptvHealthCheckResponse {
         checked: total,
         online,
         offline,
+    })
+}
+
+/// Admin-triggered lightweight batch health check (up to 250 channels matching current filters).
+pub async fn check_channels_status(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<IptvHealthCheckRequest>,
+) -> AppResult<Json<IptvHealthCheckResponse>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    let res = run_health_check_batch(
+        &state.pool,
+        req.library_id.as_deref(),
+        req.country.as_deref(),
+        req.category.as_deref(),
+        req.search.as_deref(),
+        req.limit.unwrap_or(200),
+        12,
+        "Manual",
+    )
+    .await?;
+    Ok(Json(res))
+}
+
+pub async fn list_presets(
+    _auth: AuthUser,
+) -> AppResult<Json<Vec<crate::iptv::IptvPresetDto>>> {
+    Ok(Json(crate::iptv::curated_public_presets()))
+}
+
+pub async fn get_health_check_config_route(
+    State(state): State<AppState>,
+    auth: AuthUser,
+) -> AppResult<Json<crate::iptv::IptvHealthCheckConfigStatus>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    let cfg = crate::iptv::get_health_check_config(&state.pool).await?;
+    let last_run = crate::iptv::get_health_check_last_run(&state.pool).await?;
+    Ok(Json(crate::iptv::IptvHealthCheckConfigStatus {
+        enabled: cfg.enabled,
+        country: cfg.country,
+        interval_mins: cfg.interval_mins,
+        max_channels: cfg.max_channels,
+        last_run,
     }))
+}
+
+pub async fn update_health_check_config_route(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<crate::iptv::IptvHealthCheckConfig>,
+) -> AppResult<Json<crate::iptv::IptvHealthCheckConfigStatus>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    let saved = crate::iptv::save_health_check_config(&state.pool, req).await?;
+    let last_run = crate::iptv::get_health_check_last_run(&state.pool).await?;
+    crate::debug_log::push(
+        "iptv",
+        "INFO",
+        format!(
+            "Jadwal Auto Health-Check IPTV disimpan: enabled={}, country={}, tiap {} menit (maks {} ch)",
+            saved.enabled,
+            if saved.country.is_empty() { "ALL" } else { &saved.country },
+            saved.interval_mins,
+            saved.max_channels
+        ),
+    );
+    Ok(Json(crate::iptv::IptvHealthCheckConfigStatus {
+        enabled: saved.enabled,
+        country: saved.country,
+        interval_mins: saved.interval_mins,
+        max_channels: saved.max_channels,
+        last_run,
+    }))
+}
+
+/// Admin endpoint to upload a local `.m3u` / `.m3u8` file directly from browser/app into persistent STB storage,
+/// register it as an IPTV library, and scan it immediately.
+pub async fn upload_m3u_playlist(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<UploadIptvM3uRequest>,
+) -> AppResult<Json<Value>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    let name = req.name.trim();
+    if name.is_empty() {
+        return Err(AppError::BadRequest("Nama library IPTV tidak boleh kosong".into()));
+    }
+    if req.content.is_empty() {
+        return Err(AppError::BadRequest("Isi file playlist .m3u kosong".into()));
+    }
+    if req.content.len() > 16 * 1024 * 1024 {
+        return Err(AppError::BadRequest(
+            "Ukuran file .m3u melebihi batas 16 MB".into(),
+        ));
+    }
+
+    let preview = crate::iptv::parse_m3u_channels(&req.content);
+    if preview.is_empty() {
+        return Err(AppError::BadRequest(
+            "File .m3u tidak mengandung channel stream http/https yang valid".into(),
+        ));
+    }
+
+    let upload_dir = state.config.artwork_dir.join("iptv_playlists");
+    tokio::fs::create_dir_all(&upload_dir)
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal membuat folder iptv_playlists: {e}")))?;
+
+    let lib_id = uuid::Uuid::new_v4().to_string();
+    let short_id = &lib_id[..8];
+    let base_slug: String = req
+        .filename
+        .as_deref()
+        .unwrap_or(name)
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .take(40)
+        .collect();
+    let safe_slug = base_slug.trim_matches('_');
+    let file_name = if safe_slug.is_empty() {
+        format!("playlist_{short_id}.m3u")
+    } else {
+        format!("{safe_slug}_{short_id}.m3u")
+    };
+    let dest_path = upload_dir.join(file_name);
+    tokio::fs::write(&dest_path, req.content.as_bytes())
+        .await
+        .map_err(|e| AppError::Internal(format!("Gagal menyimpan file .m3u: {e}")))?;
+
+    let canonical = dest_path
+        .canonicalize()
+        .unwrap_or(dest_path)
+        .to_string_lossy()
+        .to_string();
+
+    let now = Utc::now();
+    sqlx::query(
+        "INSERT INTO libraries (id, name, path, kind, created_at) VALUES (?, ?, ?, 'iptv', ?)",
+    )
+    .bind(&lib_id)
+    .bind(name)
+    .bind(&canonical)
+    .bind(now.to_rfc3339())
+    .execute(&state.pool)
+    .await?;
+
+    let (_, scan) =
+        crate::iptv::check_and_scan_iptv_library(&state.pool, &lib_id, &canonical, true).await?;
+    let library = LibraryDto {
+        id: lib_id,
+        name: name.to_string(),
+        path: canonical,
+        kind: LibraryKind::Iptv,
+        item_count: scan.scanned_files as i64,
+        created_at: now,
+    };
+
+    Ok(Json(json!({
+        "library": library,
+        "scan": scan,
+    })))
 }
 
 /// Authenticated HLS/live stream proxy for WebUI browsers (avoids CORS blocks on public IPTV streams).

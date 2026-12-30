@@ -7,7 +7,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.jellyrust.android.data.model.MediaItemDto
 import dev.jellyrust.android.data.model.StreamMode
 import dev.jellyrust.android.data.repository.JellyRustRepository
@@ -31,6 +33,7 @@ class MediaPlayerManager(
     context: Context,
     private val repository: JellyRustRepository,
 ) {
+    private val appContext = context.applicationContext
     val exoPlayer: ExoPlayer = ExoPlayer.Builder(context).build()
 
     private var loadedExternalSubIds: List<String> = emptyList()
@@ -102,7 +105,7 @@ class MediaPlayerManager(
         exoPlayer.playWhenReady = true
     }
 
-    fun loadLiveStream(streamUrl: String) {
+    fun loadLiveStream(streamUrl: String, headers: Map<String, String> = emptyMap()) {
         loadedExternalSubIds = emptyList()
         pendingPreferredSubtitle = null
         preferredSubtitleApplied = true
@@ -119,7 +122,22 @@ class MediaPlayerManager(
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
         exoPlayer.trackSelectionParameters = paramsBuilder.build()
 
-        exoPlayer.setMediaItem(mediaItemBuilder.build())
+        val mediaItem = mediaItemBuilder.build()
+        if (headers.isNotEmpty()) {
+            val ua = headers["User-Agent"] ?: headers["user-agent"]
+                ?: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+            val reqProps = headers.filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent(ua)
+                .setAllowCrossProtocolRedirects(true)
+                .setDefaultRequestProperties(reqProps)
+            val mediaSource = DefaultMediaSourceFactory(appContext)
+                .setDataSourceFactory(httpFactory)
+                .createMediaSource(mediaItem)
+            exoPlayer.setMediaSource(mediaSource)
+        } else {
+            exoPlayer.setMediaItem(mediaItem)
+        }
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
     }

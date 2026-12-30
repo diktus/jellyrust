@@ -761,6 +761,21 @@ final class MPVEngine {
                 mpv_set_property_string(handle, "start", "none")
             }
 
+            // Apply per-stream HTTP headers (Referer, User-Agent, Origin, etc.) for IPTV & authenticated streams
+            let refHeader = req.headers["Referer"] ?? req.headers["referer"] ?? ""
+            mpv_set_property_string(handle, "referrer", refHeader)
+            let uaHeader = req.headers["User-Agent"] ?? req.headers["user-agent"]
+                ?? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            mpv_set_property_string(handle, "user-agent", uaHeader)
+            let extraHeaderFields = req.headers
+                .filter { key, _ in
+                    let k = key.lowercased()
+                    return k != "referer" && k != "user-agent"
+                }
+                .map { "\($0.key): \($0.value)" }
+                .joined(separator: ",")
+            mpv_set_property_string(handle, "http-header-fields", extraHeaderFields)
+
             print("[libmpv] loadfile -> \(req.url.path)")
             Task { @MainActor [weak self] in
                 self?.loadingDetail = "Membuka stream media..."

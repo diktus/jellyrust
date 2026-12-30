@@ -912,7 +912,7 @@ struct PlayerView: View {
         if request.isLiveStream, let liveURL = request.liveStreamURL {
             engine.loadStream(
                 url: liveURL,
-                headers: [:],
+                headers: request.liveHeaders,
                 startPosition: 0,
                 serverSubtitles: [],
                 preferredSubtitle: nil

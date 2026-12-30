@@ -286,12 +286,30 @@ struct IptvChannelDto: Codable, Identifiable, Hashable, Sendable {
     let tvgId: String?
     let country: String?
     let language: String?
+    let httpReferrer: String?
+    let httpUserAgent: String?
     let status: String?
     let lastCheckedAt: String?
+    let nowPlaying: String?
     let updatedAt: String
 
     var isOnline: Bool { status?.lowercased() == "online" }
     var isOffline: Bool { status?.lowercased() == "offline" }
+
+    var liveHeaders: [String: String] {
+        var out: [String: String] = [:]
+        if let ref = httpReferrer?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
+            out["Referer"] = ref
+            if let comps = URLComponents(string: ref), let scheme = comps.scheme, let host = comps.host {
+                let portStr = comps.port.map { ":\($0)" } ?? ""
+                out["Origin"] = "\(scheme)://\(host)\(portStr)"
+            }
+        }
+        if let ua = httpUserAgent?.trimmingCharacters(in: .whitespacesAndNewlines), !ua.isEmpty {
+            out["User-Agent"] = ua
+        }
+        return out
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, name, category, country, language, status
@@ -299,7 +317,10 @@ struct IptvChannelDto: Codable, Identifiable, Hashable, Sendable {
         case streamUrl = "stream_url"
         case logoUrl = "logo_url"
         case tvgId = "tvg_id"
+        case httpReferrer = "http_referrer"
+        case httpUserAgent = "http_user_agent"
         case lastCheckedAt = "last_checked_at"
+        case nowPlaying = "now_playing"
         case updatedAt = "updated_at"
     }
 }
@@ -346,6 +367,7 @@ struct PlaybackRequest: Identifiable, Sendable {
     let nextQueue: [MediaItemDto]
     let liveStreamURL: URL?
     let liveChannelId: String?
+    let liveHeaders: [String: String]
     let isLiveStream: Bool
 
     init(
@@ -354,6 +376,7 @@ struct PlaybackRequest: Identifiable, Sendable {
         nextQueue: [MediaItemDto] = [],
         liveStreamURL: URL? = nil,
         liveChannelId: String? = nil,
+        liveHeaders: [String: String] = [:],
         isLiveStream: Bool = false
     ) {
         self.item = item
@@ -361,12 +384,13 @@ struct PlaybackRequest: Identifiable, Sendable {
         self.nextQueue = nextQueue
         self.liveStreamURL = liveStreamURL
         self.liveChannelId = liveChannelId
+        self.liveHeaders = liveHeaders
         self.isLiveStream = isLiveStream
     }
 
     static func liveChannel(_ ch: IptvChannelDto) -> PlaybackRequest? {
         guard let url = URL(string: ch.streamUrl) else { return nil }
-        let subtitleTag = [ch.category, ch.country].compactMap { $0 }.joined(separator: " · ")
+        let subtitleTag = [ch.category, ch.country, ch.nowPlaying].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         let pseudoItem = MediaItemDto(
             id: "iptv-\(ch.id)",
             libraryId: ch.libraryId,
@@ -389,7 +413,7 @@ struct PlaybackRequest: Identifiable, Sendable {
             seasonNumber: nil,
             episodeNumber: nil,
             episodeTitle: nil,
-            overview: nil,
+            overview: ch.nowPlaying,
             hasPoster: false,
             posterUrl: nil,
             preferredSubtitle: nil
@@ -400,6 +424,7 @@ struct PlaybackRequest: Identifiable, Sendable {
             nextQueue: [],
             liveStreamURL: url,
             liveChannelId: ch.id,
+            liveHeaders: ch.liveHeaders,
             isLiveStream: true
         )
     }

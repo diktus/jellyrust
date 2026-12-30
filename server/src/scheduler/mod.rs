@@ -167,8 +167,49 @@ impl ScanScheduler {
         Ok(self.status().await)
     }
 
-    /// Spawns the lightweight background auto-scan task on the Tokio runtime.
+    /// Spawns the lightweight background auto-scan task and IPTV auto health-check loop on the Tokio runtime.
     pub fn spawn_background_loop(state: AppState) {
+        let iptv_state = state.clone();
+        tokio::spawn(async move {
+            // Wait 45s after startup so initial M3U scan completes before probing channels.
+            tokio::time::sleep(Duration::from_secs(45)).await;
+            loop {
+                let cfg = crate::iptv::get_health_check_config(&iptv_state.pool)
+                    .await
+                    .unwrap_or_default();
+                if cfg.enabled {
+                    let country_opt = if cfg.country.trim().is_empty() {
+                        None
+                    } else {
+                        Some(cfg.country.as_str())
+                    };
+                    if let Err(err) = crate::routes::iptv::run_health_check_batch(
+                        &iptv_state.pool,
+                        None,
+                        country_opt,
+                        None,
+                        None,
+                        cfg.max_channels,
+                        8,
+                        "Auto-Schedule",
+                    )
+                    .await
+                    {
+                        tracing::warn!(error = %err, "Scheduled IPTV health check failed");
+                    }
+                }
+                let latest_cfg = crate::iptv::get_health_check_config(&iptv_state.pool)
+                    .await
+                    .unwrap_or_default();
+                let wait_mins = if latest_cfg.enabled {
+                    latest_cfg.interval_mins.clamp(15, 1440)
+                } else {
+                    30
+                };
+                tokio::time::sleep(Duration::from_secs(wait_mins * 60)).await;
+            }
+        });
+
         tokio::spawn(async move {
             // Brief startup delay so HTTP serving starts immediately on 1GB RAM STB.
             tokio::time::sleep(Duration::from_secs(20)).await;

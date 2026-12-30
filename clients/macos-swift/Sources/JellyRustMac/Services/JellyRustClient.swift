@@ -150,6 +150,7 @@ actor JellyRustClient {
         country: String? = nil,
         search: String? = nil,
         hideOffline: Bool = false,
+        onlineOnly: Bool = false,
         limit: Int = 120,
         offset: Int = 0
     ) async throws -> IptvChannelsResponse {
@@ -164,7 +165,9 @@ actor JellyRustClient {
         if let search, !search.trimmingCharacters(in: .whitespaces).isEmpty {
             query.append(.init(name: "search", value: search.trimmingCharacters(in: .whitespaces)))
         }
-        if hideOffline {
+        if onlineOnly {
+            query.append(.init(name: "online_only", value: "true"))
+        } else if hideOffline {
             query.append(.init(name: "hide_offline", value: "true"))
         }
         comps?.queryItems = query

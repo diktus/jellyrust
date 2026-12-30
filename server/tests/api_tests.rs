@@ -1555,6 +1555,99 @@ https://example.com/cnn/index.m3u8
     assert_eq!(filtered.channels.len(), 2);
     assert_eq!(filtered.channels[0].id, aliman.id);
     assert_eq!(filtered.channels[0].status.as_deref(), Some("online"));
+
+    // 7. Verify online_only=true returns ONLY channels verified online (excludes offline AND unknown)
+    let online_only_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri(format!(
+                    "/Iptv/Channels?limit=120&offset=0&library_id={}&online_only=true",
+                    lib.id
+                ))
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(online_only_resp.status(), StatusCode::OK);
+    let online_only: jellyrust_core::IptvChannelsResponse =
+        serde_json::from_slice(&online_only_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(online_only.total_count, 1);
+    assert_eq!(online_only.channels.len(), 1);
+    assert_eq!(online_only.channels[0].id, aliman.id);
+
+    // 8. Verify GET /Iptv/Presets returns curated public FTA sources
+    let presets_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Iptv/Presets")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(presets_resp.status(), StatusCode::OK);
+    let presets: Vec<serde_json::Value> =
+        serde_json::from_slice(&presets_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert!(presets.len() >= 3);
+
+    // 9. Verify GET/PUT /Iptv/HealthCheck/Config persists scheduled auto health-check settings
+    let put_hc = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/Iptv/HealthCheck/Config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    r#"{"enabled":true,"country":"ID","interval_mins":180,"max_channels":150}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(put_hc.status(), StatusCode::OK);
+    let hc_json: serde_json::Value =
+        serde_json::from_slice(&put_hc.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(hc_json["country"], "ID");
+    assert_eq!(hc_json["interval_mins"], 180);
+
+    // 10. Verify POST /Iptv/Upload saves local M3U playlist and scans channels immediately
+    let upload_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Iptv/Upload")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "name": "Upload Lokal",
+                        "filename": "lokal.m3u",
+                        "content": "#EXTM3U\n#EXTINF:-1 tvg-id=\"TVRI.id\" group-title=\"News\",TVRI Nasional\nhttps://example.com/tvri/live.m3u8\n"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(upload_resp.status(), StatusCode::OK);
+    let uploaded: serde_json::Value =
+        serde_json::from_slice(&upload_resp.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(uploaded["library"]["name"], "Upload Lokal");
+    assert_eq!(uploaded["scan"]["scanned_files"], 1);
 }
 
 

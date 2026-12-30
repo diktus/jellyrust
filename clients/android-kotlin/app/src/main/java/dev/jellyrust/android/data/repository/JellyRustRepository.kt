@@ -130,6 +130,7 @@ class JellyRustRepository(context: Context) {
         country: String? = null,
         search: String? = null,
         hideOffline: Boolean = false,
+        onlineOnly: Boolean = false,
         limit: Int = 120,
         offset: Int = 0,
     ) = requireNotNull(api).listIptvChannels(
@@ -137,7 +138,8 @@ class JellyRustRepository(context: Context) {
         category = category,
         country = country,
         search = search,
-        hideOffline = if (hideOffline) true else null,
+        hideOffline = if (!onlineOnly && hideOffline) true else null,
+        onlineOnly = if (onlineOnly) true else null,
         limit = limit,
         offset = offset,
     )

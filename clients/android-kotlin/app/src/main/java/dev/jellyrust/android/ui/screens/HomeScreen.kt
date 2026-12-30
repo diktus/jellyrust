@@ -80,6 +80,7 @@ fun HomeScreen(
     iptvSelectedCountry: String,
     iptvSearchQuery: String,
     iptvHideOffline: Boolean,
+    iptvOnlineOnly: Boolean,
     isLoadingIptv: Boolean,
     iptvHasLoaded: Boolean,
     iptvError: String?,
@@ -99,6 +100,7 @@ fun HomeScreen(
     onIptvCountryChange: (String) -> Unit,
     onIptvSearchChange: (String) -> Unit,
     onIptvHideOfflineChange: (Boolean) -> Unit,
+    onIptvOnlineOnlyChange: (Boolean) -> Unit,
     onIptvLoadMore: () -> Unit,
     onIptvRetry: () -> Unit,
     onPlayIptvChannel: (IptvChannelDto) -> Unit,
@@ -235,6 +237,7 @@ fun HomeScreen(
                     selectedCountry = iptvSelectedCountry,
                     searchQuery = iptvSearchQuery,
                     hideOffline = iptvHideOffline,
+                    onlineOnly = iptvOnlineOnly,
                     isLoading = isLoadingIptv,
                     hasLoaded = iptvHasLoaded,
                     errorMessage = iptvError,
@@ -245,6 +248,7 @@ fun HomeScreen(
                     onCountryChange = onIptvCountryChange,
                     onSearchChange = onIptvSearchChange,
                     onHideOfflineChange = onIptvHideOfflineChange,
+                    onOnlineOnlyChange = onIptvOnlineOnlyChange,
                     onLoadMore = onIptvLoadMore,
                     onRetry = onIptvRetry,
                     onPlayChannel = onPlayIptvChannel,
@@ -1233,6 +1237,7 @@ private fun IptvTab(
     selectedCountry: String,
     searchQuery: String,
     hideOffline: Boolean,
+    onlineOnly: Boolean,
     isLoading: Boolean,
     hasLoaded: Boolean,
     errorMessage: String?,
@@ -1243,6 +1248,7 @@ private fun IptvTab(
     onCountryChange: (String) -> Unit,
     onSearchChange: (String) -> Unit,
     onHideOfflineChange: (Boolean) -> Unit,
+    onOnlineOnlyChange: (Boolean) -> Unit,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
     onPlayChannel: (IptvChannelDto) -> Unit,
@@ -1400,6 +1406,13 @@ private fun IptvTab(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            item {
+                FilterChip(
+                    selected = onlineOnly,
+                    onClick = { onOnlineOnlyChange(!onlineOnly) },
+                    label = { Text(if (onlineOnly) "✓ Hanya Online" else "Hanya Online") },
+                )
+            }
             item {
                 FilterChip(
                     selected = hideOffline,
@@ -1621,6 +1634,15 @@ private fun IptvChannelRowCard(
                             color = CinemaColors.TextMuted,
                         )
                     }
+                }
+                if (!channel.nowPlaying.isNullOrBlank()) {
+                    Text(
+                        text = "📺 ${channel.nowPlaying}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CinemaColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
             }
 

@@ -122,10 +122,21 @@ pub fn build_router(state: AppState) -> Router {
             "/Shows/:id/Seasons/:season_number/Episodes",
             get(shows::get_season_episodes),
         )
-        // Live TV / IPTV Channels, Categories & CORS-Safe Web Proxy
+        // Live TV / IPTV Channels, Categories, Health Check, Presets, Upload & CORS-Safe Web Proxy
+        .route("/Iptv/Presets", get(iptv::list_presets))
+        .route(
+            "/Iptv/HealthCheck/Config",
+            get(iptv::get_health_check_config_route).put(iptv::update_health_check_config_route),
+        )
+        .route(
+            "/Iptv/Upload",
+            post(iptv::upload_m3u_playlist)
+                .layer(axum::extract::DefaultBodyLimit::max(16 * 1024 * 1024)),
+        )
         .route("/Iptv/Categories", get(iptv::list_categories))
         .route("/Iptv/Channels", get(iptv::list_channels))
         .route("/Iptv/Channels/:id", get(iptv::get_channel))
+        .route("/Iptv/Channels/:id/Epg", get(iptv::get_channel_epg))
         .route("/Iptv/Channels/:id/Status", post(iptv::report_channel_status))
         .route("/Iptv/Channels/:id/stream", get(iptv::proxy_channel_stream))
         .route("/Iptv/Channels/:id/stream.m3u8", get(iptv::proxy_channel_stream))

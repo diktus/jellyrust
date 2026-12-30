@@ -52,6 +52,7 @@ final class AppState {
     var iptvSelectedCountry: String = ""
     var iptvSearchQuery: String = ""
     var iptvHideOffline: Bool = false
+    var iptvOnlineOnly: Bool = false
     var isLoadingIptv: Bool = false
     var hasLoadedIptv: Bool = false
     var iptvError: String? = nil
@@ -350,6 +351,7 @@ final class AppState {
                 country: iptvSelectedCountry.isEmpty ? nil : iptvSelectedCountry,
                 search: iptvSearchQuery.isEmpty ? nil : iptvSearchQuery,
                 hideOffline: iptvHideOffline,
+                onlineOnly: iptvOnlineOnly,
                 limit: 120,
                 offset: offset
             )

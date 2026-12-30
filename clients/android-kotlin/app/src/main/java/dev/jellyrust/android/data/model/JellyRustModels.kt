@@ -201,17 +201,43 @@ data class IptvChannelDto(
     @SerialName("tvg_id") val tvgId: String? = null,
     val country: String? = null,
     val language: String? = null,
+    @SerialName("http_referrer") val httpReferrer: String? = null,
+    @SerialName("http_user_agent") val httpUserAgent: String? = null,
     val status: String? = null,
     @SerialName("last_checked_at") val lastCheckedAt: String? = null,
+    @SerialName("now_playing") val nowPlaying: String? = null,
     @SerialName("updated_at") val updatedAt: String = "",
 ) {
     val isOnline: Boolean get() = status.equals("online", ignoreCase = true)
     val isOffline: Boolean get() = status.equals("offline", ignoreCase = true)
 
+    fun liveHeaders(): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        val ref = httpReferrer?.trim().orEmpty()
+        if (ref.isNotEmpty()) {
+            headers["Referer"] = ref
+            runCatching {
+                val u = java.net.URI(ref)
+                val scheme = u.scheme
+                val host = u.host
+                if (!scheme.isNullOrBlank() && !host.isNullOrBlank()) {
+                    val portPart = if (u.port > 0) ":${u.port}" else ""
+                    headers["Origin"] = "$scheme://$host$portPart"
+                }
+            }
+        }
+        val ua = httpUserAgent?.trim().orEmpty()
+        if (ua.isNotEmpty()) {
+            headers["User-Agent"] = ua
+        }
+        return headers
+    }
+
     fun toLiveMediaItem(): MediaItemDto {
         val metaTag = listOfNotNull(
             category.takeIf { it.isNotBlank() },
             country?.takeIf { it.isNotBlank() },
+            nowPlaying?.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
         return MediaItemDto(
             id = "iptv-$id",
@@ -222,6 +248,7 @@ data class IptvChannelDto(
             sizeBytes = 0L,
             videoCodec = "LIVE TV",
             audioCodec = metaTag.ifEmpty { "IPTV" },
+            overview = nowPlaying,
             updatedAt = updatedAt,
         )
     }

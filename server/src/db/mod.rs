@@ -243,6 +243,26 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
     .execute(pool)
     .await?;
 
+    sqlx::query(
+        r#"
+        CREATE TABLE IF NOT EXISTS iptv_epg (
+            tvg_id TEXT NOT NULL,
+            start_ts INTEGER NOT NULL,
+            stop_ts INTEGER NOT NULL,
+            title TEXT NOT NULL,
+            PRIMARY KEY (tvg_id, start_ts)
+        );
+        "#,
+    )
+    .execute(pool)
+    .await?;
+
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS idx_iptv_epg_lookup ON iptv_epg(tvg_id, start_ts, stop_ts);",
+    )
+    .execute(pool)
+    .await?;
+
     Ok(())
 }
 

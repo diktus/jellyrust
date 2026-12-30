@@ -489,10 +489,18 @@ struct LibraryView: View {
                         .foregroundStyle(CinemaColors.textPrimary)
                 }
                 Spacer()
+                Toggle("Hanya Online", isOn: $bindableState.iptvOnlineOnly)
+                    .toggleStyle(.button)
+                    .tint(.green)
+                    .onChange(of: state.iptvOnlineOnly) {
+                        if state.iptvOnlineOnly { state.iptvHideOffline = false }
+                        Task { await state.loadIptvChannels(append: false) }
+                    }
                 Toggle("Sembunyikan Offline", isOn: $bindableState.iptvHideOffline)
                     .toggleStyle(.button)
                     .tint(CinemaColors.accentCyan)
                     .onChange(of: state.iptvHideOffline) {
+                        if state.iptvHideOffline { state.iptvOnlineOnly = false }
                         Task { await state.loadIptvChannels(append: false) }
                     }
                 if state.user?.isAdmin == true {
@@ -1240,6 +1248,13 @@ private struct IptvChannelCardView: View {
                                 .foregroundStyle(CinemaColors.textMuted)
                                 .lineLimit(1)
                         }
+                    }
+
+                    if let epg = channel.nowPlaying, !epg.isEmpty {
+                        Text("📺 \(epg)")
+                            .font(.caption2)
+                            .foregroundStyle(CinemaColors.textSecondary)
+                            .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
