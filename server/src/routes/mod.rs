@@ -118,6 +118,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/Iptv/Channels", get(iptv::list_channels))
         .route("/Iptv/Channels/:id", get(iptv::get_channel))
         .route("/Iptv/Channels/:id/stream", get(iptv::proxy_channel_stream))
+        .route("/Iptv/Channels/:id/stream.m3u8", get(iptv::proxy_channel_stream))
         .route("/Iptv/Proxy", get(iptv::proxy_url))
         // Primary Artwork & Public Source Thumbnail Extraction
         .route(

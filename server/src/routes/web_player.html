@@ -1477,12 +1477,15 @@
         </aside>
         <div id="player-error" class="player-error" hidden>
           <div>
-            <strong style="color:var(--danger);">Browser tidak mendukung codec video/audio ini secara langsung.</strong>
-            <div style="font-size:.84rem; color:var(--ink-secondary); margin-top:.2rem;">
+            <strong id="player-error-title" style="color:var(--danger);">Browser tidak mendukung codec video/audio ini secara langsung.</strong>
+            <div id="player-error-desc" style="font-size:.84rem; color:var(--ink-secondary); margin-top:.2rem;">
               Server STB berjalan dalam mode <em>Direct Play Only</em> (tanpa transcoding). Gunakan VLC / MPV / MX Player atau aplikasi client native JellyRust untuk memutar file HEVC/MKV/AC3.
             </div>
           </div>
-          <button id="player-error-copy" class="btn btn-primary btn-sm">Salin Link Direct Stream</button>
+          <div style="display:flex; gap:.5rem; flex-wrap:wrap;">
+            <button id="player-error-retry" class="btn btn-secondary btn-sm" hidden>Coba Lagi</button>
+            <button id="player-error-copy" class="btn btn-primary btn-sm">Salin Link Direct Stream</button>
+          </div>
         </div>
       </div>
 
@@ -3484,17 +3487,23 @@
       try { fresh = await api(`/Items/${encodeURIComponent(item.id)}`); } catch {}
 
       state.currentPlay = fresh;
+      state.currentIptv = null;
       state.playQueue = queue || [];
 
       $("player-title").textContent = displayTitle(fresh);
       $("player-error").hidden = true;
+      $("player-error-title").textContent = "Browser tidak mendukung codec video/audio ini secara langsung.";
+      $("player-error-desc").innerHTML = "Server STB berjalan dalam mode <em>Direct Play Only</em> (tanpa transcoding). Gunakan VLC / MPV / MX Player atau aplikasi client native JellyRust untuk memutar file HEVC/MKV/AC3.";
+      $("player-error-retry").hidden = true;
       toggleCodecPanel(false);
       renderPlayerCodecInfo(fresh);
 
       nextEpBtn.hidden = state.playQueue.length === 0;
+      subSelect.hidden = false;
 
       // Clear previous tracks
       videoEl.pause();
+      videoEl.crossOrigin = "anonymous";
       videoEl.querySelectorAll("track").forEach((t) => t.remove());
 
       const subs = fresh.subtitles || [];
@@ -3547,6 +3556,30 @@
       }
     }
 
+    function showIptvPlayerError(channel, detail) {
+      if (state.currentIptv?.id !== channel.id) return;
+      $("player-error-title").textContent = `Gagal memutar siaran ${channel.name} di browser.`;
+      $("player-error-desc").textContent =
+        `${detail ? detail + " · " : ""}Channel IPTV publik kadang sedang offline, geo-blocked, atau memakai format stream yang hanya didukung aplikasi native JellyRust Android/macOS atau VLC.`;
+      $("player-error-retry").hidden = false;
+      $("player-error").hidden = false;
+      $("player-tech").textContent = "Live TV · Gagal memuat";
+    }
+
+    async function tryPlayVideoMobileSafe() {
+      try {
+        await videoEl.play();
+      } catch (err) {
+        if (err && err.name === "NotAllowedError" && !videoEl.muted) {
+          videoEl.muted = true;
+          try {
+            await videoEl.play();
+            showToast("Live TV dimulai (bisu) — ketuk ikon speaker di player untuk menyalakan suara");
+          } catch {}
+        }
+      }
+    }
+
     async function startIptvPlayback(channel) {
       if (state.hls) {
         try { state.hls.destroy(); } catch {}
@@ -3557,45 +3590,120 @@
       state.playQueue = [];
       clearInterval(state.progressTimer);
 
+      const subtitleLine = `LIVE TV · ${channel.category}${channel.country ? ` · ${channel.country}` : ""}`;
       $("player-title").textContent = channel.name;
-      $("player-sub").textContent = `LIVE TV · ${channel.category}${channel.country ? ` · ${channel.country}` : ""}`;
+      $("player-sub").textContent = subtitleLine;
+      $("player-tech").textContent = "Menghubungkan siaran Live TV...";
       $("player-error").hidden = true;
       toggleCodecPanel(false);
       nextEpBtn.hidden = true;
       subSelect.innerHTML = `<option value="">Live TV</option>`;
       subSelect.hidden = true;
+      videoEl.pause();
+      videoEl.muted = false;
+      videoEl.removeAttribute("crossorigin");
+      videoEl.removeAttribute("src");
       videoEl.querySelectorAll("track").forEach((t) => t.remove());
 
-      const proxiedUrl = `/Iptv/Channels/${encodeURIComponent(channel.id)}/stream?token=${encodeURIComponent(state.token)}`;
-      const isNativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
+      // Open dialog first so Android Chrome attaches the <video> surface immediately inside the tap gesture
+      if (!playerDialog.open) playerDialog.showModal();
 
-      if (window.Hls && window.Hls.isSupported()) {
-        const hls = new window.Hls({
-          lowLatencyMode: true,
-          enableWorker: true,
-        });
-        state.hls = hls;
-        hls.on(window.Hls.Events.ERROR, (_ev, data) => {
-          if (data.fatal && state.currentIptv?.id === channel.id) {
-            $("player-error").hidden = false;
-          }
-        });
-        hls.loadSource(proxiedUrl);
-        hls.attachMedia(videoEl);
-        hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
-          videoEl.play().catch(() => {});
-        });
-      } else if (isNativeHls) {
-        videoEl.src = proxiedUrl;
-        videoEl.load();
-        videoEl.play().catch(() => {});
-      } else {
-        videoEl.src = channel.stream_url;
-        videoEl.load();
-        videoEl.play().catch(() => {});
+      const proxiedUrl = `/Iptv/Channels/${encodeURIComponent(channel.id)}/stream.m3u8?token=${encodeURIComponent(state.token)}`;
+      const directUrl = channel.stream_url;
+      const isNativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
+      const hasHlsJs = Boolean(window.Hls && window.Hls.isSupported());
+
+      const stages = [];
+      if (hasHlsJs) {
+        stages.push({ mode: "hlsjs", url: proxiedUrl, label: "Live TV · HLS.js (Proxy STB)" });
+        stages.push({ mode: "hlsjs", url: directUrl, label: "Live TV · HLS.js (Direct)" });
+      }
+      if (isNativeHls) {
+        stages.push({ mode: "native", url: proxiedUrl, label: "Live TV · Native HLS (Proxy STB)" });
+        stages.push({ mode: "native", url: directUrl, label: "Live TV · Native HLS (Direct)" });
+      } else if (!hasHlsJs) {
+        stages.push({ mode: "native", url: proxiedUrl, label: "Live TV · Proxy STB" });
+        stages.push({ mode: "native", url: directUrl, label: "Live TV · Direct" });
       }
 
-      if (!playerDialog.open) playerDialog.showModal();
+      let stageIndex = 0;
+      let lastReason = "";
+
+      const runNextStage = (reason) => {
+        if (state.currentIptv?.id !== channel.id) return;
+        if (reason) lastReason = reason;
+        if (state.hls) {
+          try { state.hls.destroy(); } catch {}
+          state.hls = null;
+        }
+        if (stageIndex >= stages.length) {
+          showIptvPlayerError(channel, lastReason);
+          return;
+        }
+
+        const stage = stages[stageIndex++];
+        $("player-tech").textContent = stage.label;
+
+        if (stage.mode === "hlsjs") {
+          let mediaRecoveries = 0;
+          let netRetries = 0;
+          const hls = new window.Hls({
+            lowLatencyMode: false,
+            enableWorker: false,
+            backBufferLength: 30,
+            maxBufferLength: 20,
+            manifestLoadingTimeOut: 15000,
+            levelLoadingTimeOut: 15000,
+            fragLoadingTimeOut: 15000,
+          });
+          state.hls = hls;
+
+          hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+            if (state.currentIptv?.id !== channel.id) return;
+            $("player-tech").textContent = `${stage.label} · Aktif`;
+            tryPlayVideoMobileSafe();
+          });
+
+          hls.on(window.Hls.Events.ERROR, (_ev, data) => {
+            if (state.currentIptv?.id !== channel.id || state.hls !== hls) return;
+            if (!data.fatal) return;
+
+            if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+              mediaRecoveries += 1;
+              hls.recoverMediaError();
+              return;
+            }
+            if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR && netRetries < 1) {
+              netRetries += 1;
+              hls.startLoad();
+              return;
+            }
+            const code = data.response?.code ? `HTTP ${data.response.code}` : data.details || data.type;
+            runNextStage(`Gagal (${code})`);
+          });
+
+          hls.loadSource(stage.url);
+          hls.attachMedia(videoEl);
+        } else {
+          const onNativeErr = () => {
+            videoEl.removeEventListener("playing", onNativePlaying);
+            runNextStage("Native player tidak dapat membuka stream");
+          };
+          const onNativePlaying = () => {
+            videoEl.removeEventListener("error", onNativeErr);
+            if (state.currentIptv?.id === channel.id) {
+              $("player-tech").textContent = `${stage.label} · Aktif`;
+            }
+          };
+          videoEl.addEventListener("error", onNativeErr, { once: true });
+          videoEl.addEventListener("playing", onNativePlaying, { once: true });
+          videoEl.src = stage.url;
+          videoEl.load();
+          tryPlayVideoMobileSafe();
+        }
+      };
+
+      runNextStage("");
     }
 
     async function closePlayer() {
@@ -3628,6 +3736,9 @@
         navigator.clipboard?.writeText(state.currentIptv.stream_url).then(() => showToast("Link stream IPTV disalin")).catch(() => {});
       }
     };
+    $("player-error-retry").onclick = () => {
+      if (state.currentIptv) startIptvPlayback(state.currentIptv);
+    };
     $("player-error-copy").onclick = () => {
       if (state.currentPlay) copyStreamLink(state.currentPlay.id);
       else if (state.currentIptv) {
@@ -3642,7 +3753,8 @@
     };
 
     videoEl.addEventListener("error", () => {
-      if (state.currentPlay || state.currentIptv) $("player-error").hidden = false;
+      // IPTV playback manages its own multi-stage fallback & error UI
+      if (state.currentPlay) $("player-error").hidden = false;
     });
     videoEl.addEventListener("pause", () => syncProgress(false));
     videoEl.addEventListener("ended", async () => {

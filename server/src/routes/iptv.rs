@@ -1,18 +1,19 @@
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
 
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::{Path, Query, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
 use chrono::{DateTime, Utc};
-use futures_util::TryStreamExt;
+use futures_util::{stream, StreamExt, TryStreamExt};
 use jellyrust_core::{IptvCategoryDto, IptvChannelDto, IptvChannelsResponse};
 use reqwest::{Client, Url};
 use serde::Deserialize;
 use sqlx::{FromRow, QueryBuilder, Sqlite};
+use tokio::sync::Semaphore;
 
 use crate::{
     auth::AuthUser,
@@ -325,21 +326,56 @@ fn rewrite_m3u8_playlist(content: &str, base_url: &Url, token: &str) -> String {
     out
 }
 
-async fn proxy_http_stream(target_url: &str, raw_token: &str) -> AppResult<Response> {
-    let parsed = validate_public_stream_url(target_url)?;
-    let http = Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; JellyRust/0.1; IPTV)")
-        .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| AppError::Internal(format!("HTTP proxy client error: {e}")))?;
+fn iptv_http_client() -> &'static Client {
+    static CLIENT: OnceLock<Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        Client::builder()
+            .user_agent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            .connect_timeout(Duration::from_secs(12))
+            .read_timeout(Duration::from_secs(20))
+            .danger_accept_invalid_certs(true)
+            .redirect(reqwest::redirect::Policy::limited(8))
+            .pool_max_idle_per_host(6)
+            .build()
+            .expect("failed to build shared IPTV HTTP proxy client")
+    })
+}
 
-    let upstream = http.get(parsed.clone()).send().await.map_err(|e| {
+fn iptv_proxy_semaphore() -> &'static Semaphore {
+    static SEM: OnceLock<Semaphore> = OnceLock::new();
+    SEM.get_or_init(|| Semaphore::new(32))
+}
+
+fn looks_like_m3u8_bytes(chunk: &[u8]) -> bool {
+    let trimmed = chunk.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(chunk);
+    let trimmed = trimmed
+        .iter()
+        .position(|b| !b.is_ascii_whitespace())
+        .map(|i| &trimmed[i..])
+        .unwrap_or(&[]);
+    trimmed.starts_with(b"#EXTM3U") || trimmed.starts_with(b"#EXT-X-")
+}
+
+async fn proxy_http_stream(
+    target_url: &str,
+    raw_token: &str,
+    req_headers: &HeaderMap,
+) -> AppResult<Response> {
+    let parsed = validate_public_stream_url(target_url)?;
+    let mut req = iptv_http_client()
+        .get(parsed.clone())
+        .header(header::ACCEPT, "*/*");
+
+    if let Some(range) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        req = req.header(header::RANGE, range);
+    }
+
+    let upstream = req.send().await.map_err(|e| {
         AppError::ServiceUnavailable(format!("Stream IPTV tidak dapat dijangkau: {e}"))
     })?;
 
     let status = upstream.status();
-    if !status.is_success() {
+    if !status.is_success() && status != StatusCode::PARTIAL_CONTENT {
         return Err(AppError::ServiceUnavailable(format!(
             "Stream IPTV mengembalikan HTTP {status}"
         )));
@@ -352,12 +388,18 @@ async fn proxy_http_stream(target_url: &str, raw_token: &str) -> AppResult<Respo
         .and_then(|v| v.to_str().ok())
         .unwrap_or("application/octet-stream")
         .to_string();
+    let content_range = upstream.headers().get(header::CONTENT_RANGE).cloned();
+    let content_length = upstream.headers().get(header::CONTENT_LENGTH).cloned();
 
-    let is_m3u8 = ct.to_ascii_lowercase().contains("mpegurl")
+    let url_lower = final_url.as_str().to_ascii_lowercase();
+    let ct_lower = ct.to_ascii_lowercase();
+    let is_declared_m3u8 = ct_lower.contains("mpegurl")
+        || ct_lower.contains("x-mpegurl")
         || final_url.path().to_ascii_lowercase().ends_with(".m3u8")
-        || final_url.path().to_ascii_lowercase().ends_with(".m3u");
+        || final_url.path().to_ascii_lowercase().ends_with(".m3u")
+        || url_lower.contains(".m3u8?");
 
-    if is_m3u8 {
+    if is_declared_m3u8 {
         let bytes = upstream.bytes().await.map_err(|e| {
             AppError::ServiceUnavailable(format!("Gagal membaca manifest HLS: {e}"))
         })?;
@@ -380,16 +422,67 @@ async fn proxy_http_stream(target_url: &str, raw_token: &str) -> AppResult<Respo
             .into_response());
     }
 
-    let byte_stream = upstream
-        .bytes_stream()
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
-    let body = Body::from_stream(byte_stream);
+    // Peek the first chunk so extensionless HLS endpoints (e.g. `.../live?id=1` returning text/plain)
+    // are still detected and rewritten cleanly without buffering video segments in memory.
+    let mut upstream_stream = upstream.bytes_stream();
+    let first_chunk = match upstream_stream.next().await {
+        Some(Ok(chunk)) => chunk,
+        Some(Err(e)) => {
+            return Err(AppError::ServiceUnavailable(format!(
+                "Gagal membaca stream IPTV: {e}"
+            )));
+        }
+        None => Bytes::new(),
+    };
+
+    if looks_like_m3u8_bytes(&first_chunk) {
+        let mut buf = Vec::with_capacity(first_chunk.len() + 4096);
+        buf.extend_from_slice(&first_chunk);
+        const MAX_MANIFEST_BYTES: usize = 2 * 1024 * 1024;
+        while let Some(next) = upstream_stream.next().await {
+            let chunk = next.map_err(|e| {
+                AppError::ServiceUnavailable(format!("Gagal membaca manifest HLS: {e}"))
+            })?;
+            if buf.len() + chunk.len() > MAX_MANIFEST_BYTES {
+                break;
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        let text = String::from_utf8_lossy(&buf);
+        let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token);
+        return Ok((
+            StatusCode::OK,
+            [
+                (
+                    header::CONTENT_TYPE,
+                    HeaderValue::from_static("application/vnd.apple.mpegurl"),
+                ),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("no-cache, no-store"),
+                ),
+            ],
+            rewritten,
+        )
+            .into_response());
+    }
+
+    let combined = stream::once(async move { Ok::<Bytes, std::io::Error>(first_chunk) }).chain(
+        upstream_stream.map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e)),
+    );
+    let body = Body::from_stream(combined);
 
     let mut builder = Response::builder()
-        .status(StatusCode::OK)
+        .status(status)
         .header(header::CACHE_CONTROL, "no-cache, no-store");
     if let Ok(hv) = HeaderValue::from_str(&ct) {
         builder = builder.header(header::CONTENT_TYPE, hv);
+    }
+    if let Some(cr) = content_range {
+        builder = builder.header(header::CONTENT_RANGE, cr);
+    }
+    if let Some(cl) = content_length {
+        builder = builder.header(header::CONTENT_LENGTH, cl);
     }
 
     Ok(builder.body(body).unwrap())
@@ -399,10 +492,11 @@ async fn proxy_http_stream(target_url: &str, raw_token: &str) -> AppResult<Respo
 pub async fn proxy_channel_stream(
     State(state): State<AppState>,
     auth: AuthUser,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> AppResult<Response> {
-    let _permit = state.stream_semaphore.try_acquire().map_err(|_| {
-        AppError::ServiceUnavailable("Batas maksimum stream bersamaan tercapai".into())
+    let _permit = iptv_proxy_semaphore().try_acquire().map_err(|_| {
+        AppError::ServiceUnavailable("Batas maksimum koneksi proxy IPTV tercapai".into())
     })?;
 
     let row = sqlx::query_as::<_, (String,)>(
@@ -416,16 +510,16 @@ pub async fn proxy_channel_stream(
         return Err(AppError::NotFound("IPTV channel not found".into()));
     };
 
-    proxy_http_stream(&stream_url, &auth.raw_token).await
+    proxy_http_stream(&stream_url, &auth.raw_token, &headers).await
 }
 
 pub async fn proxy_url(
-    State(state): State<AppState>,
     auth: AuthUser,
+    headers: HeaderMap,
     Query(query): Query<IptvProxyQuery>,
 ) -> AppResult<Response> {
-    let _permit = state.stream_semaphore.try_acquire().map_err(|_| {
-        AppError::ServiceUnavailable("Batas maksimum stream bersamaan tercapai".into())
+    let _permit = iptv_proxy_semaphore().try_acquire().map_err(|_| {
+        AppError::ServiceUnavailable("Batas maksimum koneksi proxy IPTV tercapai".into())
     })?;
-    proxy_http_stream(&query.url, &auth.raw_token).await
+    proxy_http_stream(&query.url, &auth.raw_token, &headers).await
 }
