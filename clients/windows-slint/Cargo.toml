@@ -1,8 +1,8 @@
 [package]
 name = "jellyrust-windows-slint"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Native Windows desktop media player for JellyRust built with Rust and Slint (native RGB24 frame rendering, Seasons & Artwork)"
+description = "Native Windows desktop media player for JellyRust built with Rust and Slint (Movies, Serial TV, Live TV IPTV + EPG, Direct Play RGB24)"
 
 [dependencies]
 jellyrust-core = { path = "../../crates/jellyrust-core" }

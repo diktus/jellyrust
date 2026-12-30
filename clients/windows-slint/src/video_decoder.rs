@@ -59,6 +59,8 @@ pub fn spawn_video_frame_pipeline(
     stream_url: String,
     start_secs: f64,
     is_audio_only: bool,
+    is_live: bool,
+    http_headers: Vec<(String, String)>,
 ) -> VideoPipelineHandle {
     let paused = Arc::new(AtomicBool::new(false));
     let stopped = Arc::new(AtomicBool::new(false));
@@ -72,6 +74,8 @@ pub fn spawn_video_frame_pipeline(
                 weak.clone(),
                 &stream_url,
                 start_secs,
+                is_live,
+                &http_headers,
                 p_flag.clone(),
                 s_flag.clone(),
             )
@@ -92,6 +96,8 @@ async fn run_ffmpeg_rgb24_loop(
     weak: Weak<AppWindow>,
     stream_url: &str,
     start_secs: f64,
+    is_live: bool,
+    http_headers: &[(String, String)],
     paused: Arc<AtomicBool>,
     stopped: Arc<AtomicBool>,
 ) -> bool {
@@ -102,8 +108,45 @@ async fn run_ffmpeg_rgb24_loop(
     let seek_arg = format!("{:.2}", start_secs.max(0.0));
 
     let mut cmd = Command::new(&ffmpeg_bin);
+    #[cfg(windows)]
+    {
+        // Prevent console window flash on Windows GUI builds
+        cmd.creation_flags(0x0800_0000);
+    }
+
     cmd.args(["-hide_banner", "-loglevel", "error", "-hwaccel", "auto"]);
-    if start_secs > 1.0 {
+    if is_live {
+        cmd.args([
+            "-reconnect",
+            "1",
+            "-reconnect_streamed",
+            "1",
+            "-reconnect_delay_max",
+            "5",
+        ]);
+    }
+
+    let mut header_lines = String::new();
+    for (k, v) in http_headers {
+        let key = k.trim();
+        let val = v.trim();
+        if key.is_empty() || val.is_empty() {
+            continue;
+        }
+        if key.eq_ignore_ascii_case("user-agent") {
+            cmd.args(["-user_agent", val]);
+        } else {
+            header_lines.push_str(key);
+            header_lines.push_str(": ");
+            header_lines.push_str(val);
+            header_lines.push_str("\r\n");
+        }
+    }
+    if !header_lines.is_empty() {
+        cmd.args(["-headers", &header_lines]);
+    }
+
+    if !is_live && start_secs > 1.0 {
         cmd.args(["-ss", &seek_arg]);
     }
     cmd.args([
@@ -134,10 +177,13 @@ async fn run_ffmpeg_rgb24_loop(
         return false;
     };
 
-    let _ = weak.upgrade_in_event_loop(|win| {
-        win.set_decoder_badge(
-            format!("Native RGB24 · {FRAME_WIDTH}x{FRAME_HEIGHT} · {TARGET_FPS}fps (FFmpeg)").into(),
-        );
+    let badge_text = if is_live {
+        format!("LIVE TV · Native RGB24 · {FRAME_WIDTH}x{FRAME_HEIGHT} · {TARGET_FPS}fps (FFmpeg)")
+    } else {
+        format!("Native RGB24 · {FRAME_WIDTH}x{FRAME_HEIGHT} · {TARGET_FPS}fps (FFmpeg)")
+    };
+    let _ = weak.upgrade_in_event_loop(move |win| {
+        win.set_decoder_badge(badge_text.into());
     });
 
     let frame_bytes = (FRAME_WIDTH as usize) * (FRAME_HEIGHT as usize) * 3;

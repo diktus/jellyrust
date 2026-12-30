@@ -2136,19 +2136,16 @@
         stage.appendChild(sec);
       }
 
-      // 3. Per-Library Shelves
-      for (const lib of state.libraries) {
-        if (lib.kind === "iptv") {
-          const sec = document.createElement("section");
-          sec.innerHTML = `
-            <div class="section-head">
-              <h2 class="section-title"><span class="live-dot" style="margin-right:.4rem;"></span>${esc(lib.name)} <span class="pill">${lib.item_count} channel</span></h2>
-              <button class="btn btn-primary btn-sm" data-open-iptv="${esc(lib.id)}">Buka Live TV &amp; Filter Kategori →</button>
-            </div>`;
-          sec.querySelector("[data-open-iptv]").onclick = () => navigate({ type: "iptv", libraryId: lib.id });
-          stage.appendChild(sec);
-          continue;
-        }
+      // 3. Per-Library Shelves (Movies -> Serial TV / others first; Live TV IPTV always at the very bottom)
+      const nonIptvLibs = state.libraries
+        .filter((l) => l.kind !== "iptv")
+        .sort((a, b) => {
+          const rank = (k) => (k === "movies" ? 0 : k === "shows" ? 1 : 2);
+          return rank(a.kind) - rank(b.kind);
+        });
+      const iptvHomeLibs = state.libraries.filter((l) => l.kind === "iptv");
+
+      for (const lib of nonIptvLibs) {
         const sec = document.createElement("section");
         sec.innerHTML = `
           <div class="section-head">
@@ -2168,13 +2165,25 @@
             libItems.slice(0, 18).forEach((i) => row.appendChild(renderMediaCard(i)));
           }
         } else {
-          const libItems = state.items.filter((i) => i.library_id === lib.id);
+          const libItems = state.items.filter((i) => i.library_id === lib.id && !i.series_id);
           libItems.slice(0, 18).forEach((i) => row.appendChild(renderMediaCard(i)));
         }
 
         if (row.children.length === 0) {
           row.innerHTML = `<div style="color:var(--ink-muted); font-size:.88rem; padding:.5rem 0;">Belum ada file video terindeks di library ini. Klik "Scan Media" di atas.</div>`;
         }
+        stage.appendChild(sec);
+      }
+
+      // 4. Live TV (IPTV) always at the bottom of Beranda (below Serial TV)
+      for (const lib of iptvHomeLibs) {
+        const sec = document.createElement("section");
+        sec.innerHTML = `
+          <div class="section-head">
+            <h2 class="section-title"><span class="iptv-status-dot online" style="margin-right:.4rem;"></span>${esc(lib.name)} <span class="pill accent">${lib.item_count} channel</span></h2>
+            <button class="btn btn-primary btn-sm" data-open-iptv="${esc(lib.id)}">Buka Live TV →</button>
+          </div>`;
+        sec.querySelector("[data-open-iptv]").onclick = () => navigate({ type: "iptv", libraryId: lib.id });
         stage.appendChild(sec);
       }
     }
@@ -2195,8 +2204,10 @@
 
     async function renderIptvView(stage, libraryId = null) {
       const iptvLibs = state.libraries.filter((l) => l.kind === "iptv");
-      const activeLib = libraryId ? iptvLibs.find((l) => l.id === libraryId) : iptvLibs[0];
-      const titleText = activeLib ? activeLib.name : "Live TV (IPTV)";
+      let activeLibId = libraryId || null;
+      const getActiveLib = () => (activeLibId ? iptvLibs.find((l) => l.id === activeLibId) : null);
+      const activeLib = getActiveLib();
+      const titleText = activeLib ? activeLib.name : "Semua Live TV (IPTV)";
 
       let selectedCategory = "";
       let selectedCountry = "";
@@ -2213,11 +2224,11 @@
         <div class="section-head" style="flex-wrap:wrap; gap:.75rem;">
           <div>
             <h1 class="section-title" style="font-size:1.5rem; display:flex; align-items:center; gap:.5rem;">
-              <span class="iptv-status-dot online"></span> ${esc(titleText)}
+              <span class="iptv-status-dot online"></span> <span id="iptv-title-text">${esc(titleText)}</span>
               <span id="iptv-total-pill" class="pill accent">Memuat...</span>
             </h1>
-            <div style="font-size:.82rem; color:var(--ink-muted); margin-top:.2rem;">
-              ${activeLib ? esc(activeLib.path) : "IPTV M3U Playlist"} · Hijau = Online · Abu-abu = Offline · Biru = Belum dicek
+            <div id="iptv-sub-path" style="font-size:.82rem; color:var(--ink-muted); margin-top:.2rem;">
+              ${activeLib ? `Sumber aktif: ${esc(activeLib.name)} (${esc(activeLib.path)})` : `Menampilkan gabungan ${iptvLibs.length} sumber IPTV`} · Hijau = Online · Abu-abu = Offline · Biru = Belum dicek
             </div>
           </div>
           <div class="row" style="flex-wrap:wrap; gap:.45rem; align-items:center;">
@@ -2234,9 +2245,10 @@
               <span>Sembunyikan Offline</span>
             </label>
             ${state.user?.is_admin ? `<button id="iptv-check-btn" class="btn btn-secondary btn-sm" title="Cek status online/offline channel yang tampil (maks. 200 channel)">Cek Status</button>` : ""}
-            ${state.user?.is_admin && activeLib ? `<button id="iptv-scan-btn" class="btn btn-secondary btn-sm">Update Channel</button>` : ""}
+            ${state.user?.is_admin && iptvLibs.length ? `<button id="iptv-scan-btn" class="btn btn-secondary btn-sm">Update Channel</button>` : ""}
           </div>
         </div>
+        ${iptvLibs.length > 1 ? `<div id="iptv-lib-chips" class="iptv-chips" style="margin-bottom:.6rem;"></div>` : ""}
         <div id="iptv-cats" class="iptv-chips" style="margin-bottom:1rem;"></div>
         <div id="iptv-grid" class="iptv-grid"></div>
         <div id="iptv-more-wrap" style="text-align:center; margin-top:1.2rem;" hidden>
@@ -2244,13 +2256,43 @@
         </div>
       `;
 
+      const paintLibChips = () => {
+        const wrap = $("iptv-lib-chips");
+        const titleEl = $("iptv-title-text");
+        const subEl = $("iptv-sub-path");
+        const cur = getActiveLib();
+        if (titleEl) titleEl.textContent = cur ? cur.name : "Semua Live TV (IPTV)";
+        if (subEl) {
+          subEl.textContent = cur
+            ? `Sumber aktif: ${cur.name} (${cur.path}) · Hijau = Online · Abu-abu = Offline · Biru = Belum dicek`
+            : `Menampilkan gabungan ${iptvLibs.length} sumber IPTV · Hijau = Online · Abu-abu = Offline · Biru = Belum dicek`;
+        }
+        if (!wrap) return;
+        const allSum = iptvLibs.reduce((a, b) => a + (b.item_count || 0), 0);
+        wrap.innerHTML = [
+          `<button type="button" class="iptv-chip ${!activeLibId ? "active" : ""}" data-iptv-lib="">Semua IPTV (${allSum})</button>`,
+          ...iptvLibs.map((l) => `<button type="button" class="iptv-chip ${activeLibId === l.id ? "active" : ""}" data-iptv-lib="${esc(l.id)}">📺 ${esc(l.name)} (${l.item_count})</button>`),
+        ].join("");
+        wrap.querySelectorAll("[data-iptv-lib]").forEach((btn) => {
+          btn.onclick = () => {
+            activeLibId = btn.dataset.iptvLib || null;
+            selectedCategory = "";
+            selectedCountry = "";
+            const countrySel = $("iptv-country");
+            if (countrySel) countrySel.innerHTML = `<option value="">Semua Negara</option>`;
+            paintLibChips();
+            fetchPage(false);
+          };
+        });
+      };
+
       const fetchPage = async (append = false) => {
         if (!append) {
           offset = 0;
           loadedChannels = [];
         }
         const params = new URLSearchParams();
-        if (libraryId) params.set("library_id", libraryId);
+        if (activeLibId) params.set("library_id", activeLibId);
         if (selectedCategory) params.set("category", selectedCategory);
         if (selectedCountry) params.set("country", selectedCountry);
         if (searchQuery) params.set("search", searchQuery);
@@ -2337,6 +2379,7 @@
       };
 
       state.refreshIptvGrid = () => fetchPage(false);
+      paintLibChips();
 
       $("iptv-search").oninput = (e) => {
         searchQuery = e.target.value.trim();
@@ -2376,7 +2419,7 @@
             const rep = await api("/Iptv/CheckStatus", {
               method: "POST",
               body: JSON.stringify({
-                library_id: libraryId || null,
+                library_id: activeLibId || null,
                 country: selectedCountry || null,
                 category: selectedCategory || null,
                 search: searchQuery || null,
@@ -2395,12 +2438,14 @@
       }
 
       const scanBtn = $("iptv-scan-btn");
-      if (scanBtn && activeLib) {
+      if (scanBtn) {
         scanBtn.onclick = async () => {
+          const targetLib = getActiveLib() || iptvLibs[0];
+          if (!targetLib) return;
           scanBtn.disabled = true;
           scanBtn.textContent = "Mengunduh M3U...";
           try {
-            const rep = await api(`/Libraries/${encodeURIComponent(activeLib.id)}/Scan`, { method: "POST" });
+            const rep = await api(`/Libraries/${encodeURIComponent(targetLib.id)}/Scan`, { method: "POST" });
             showToast(`IPTV diperbarui: ${rep.scanned_files} channel (${rep.added_items} baru)`);
             await refreshCatalog();
             await fetchPage(false);

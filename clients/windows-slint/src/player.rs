@@ -1,4 +1,4 @@
-use jellyrust_core::{PlaybackInfoDto, StreamMode};
+use jellyrust_core::{IptvChannelDto, MediaItemDto, MediaKind, PlaybackInfoDto, StreamMode};
 
 /// Modular media playback controller for the Windows Slint native app.
 /// Always defaults to Direct Play when the server has transcoding disabled (1GB RAM STB).
@@ -9,6 +9,9 @@ pub struct NativePlayerState {
     pub subtitle_index: Option<usize>,
     pub position_secs: f64,
     pub is_playing: bool,
+    pub is_live: bool,
+    pub live_channel_id: Option<String>,
+    pub live_headers: Vec<(String, String)>,
 }
 
 impl NativePlayerState {
@@ -23,10 +26,20 @@ impl NativePlayerState {
         } else {
             0.0
         };
-        let subtitle_index = if playback.subtitle_urls.is_empty() {
-            None
-        } else {
-            Some(0)
+        let subtitle_index = match playback.item.preferred_subtitle.as_deref().map(str::trim) {
+            Some("off") | Some("none") => None,
+            Some(pref) if !pref.is_empty() => playback
+                .subtitle_urls
+                .iter()
+                .position(|s| s.id == pref)
+                .or_else(|| if playback.subtitle_urls.is_empty() { None } else { Some(0) }),
+            _ => {
+                if playback.subtitle_urls.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                }
+            }
         };
         Self {
             playback,
@@ -34,6 +47,75 @@ impl NativePlayerState {
             subtitle_index,
             position_secs,
             is_playing: true,
+            is_live: false,
+            live_channel_id: None,
+            live_headers: Vec::new(),
+        }
+    }
+
+    pub fn start_live(channel: &IptvChannelDto, stream_url: String) -> Self {
+        let mut headers = Vec::new();
+        if let Some(ref ua) = channel.http_user_agent {
+            let trimmed = ua.trim();
+            if !trimmed.is_empty() {
+                headers.push(("User-Agent".to_string(), trimmed.to_string()));
+            }
+        }
+        if let Some(ref referer) = channel.http_referrer {
+            let trimmed = referer.trim();
+            if !trimmed.is_empty() {
+                headers.push(("Referer".to_string(), trimmed.to_string()));
+                if let Some(origin) = extract_origin(trimmed) {
+                    headers.push(("Origin".to_string(), origin));
+                }
+            }
+        }
+
+        let live_item = MediaItemDto {
+            id: channel.id.clone(),
+            library_id: channel.library_id.clone(),
+            title: channel.name.clone(),
+            kind: MediaKind::Video,
+            container: "HLS LIVE".into(),
+            size_bytes: 0,
+            duration_secs: None,
+            width: None,
+            height: None,
+            video_codec: Some("LIVE IPTV".into()),
+            audio_codec: Some(channel.category.clone()),
+            bitrate: None,
+            subtitles: Vec::new(),
+            playback_position_secs: 0.0,
+            played: false,
+            updated_at: channel.updated_at,
+            series_id: None,
+            series_name: None,
+            season_number: None,
+            episode_number: None,
+            episode_title: None,
+            overview: channel.now_playing.clone(),
+            has_poster: false,
+            poster_url: None,
+            preferred_subtitle: None,
+        };
+
+        let playback = PlaybackInfoDto {
+            item: live_item,
+            direct_stream_url: stream_url.clone(),
+            hls_playlist_url: stream_url,
+            subtitle_urls: Vec::new(),
+            recommended_mode: StreamMode::Direct,
+        };
+
+        Self {
+            playback,
+            mode: StreamMode::Direct,
+            subtitle_index: None,
+            position_secs: 0.0,
+            is_playing: true,
+            is_live: true,
+            live_channel_id: Some(channel.id.clone()),
+            live_headers: headers,
         }
     }
 
@@ -45,6 +127,9 @@ impl NativePlayerState {
     }
 
     pub fn mode_label(&self) -> &'static str {
+        if self.is_live {
+            return "LIVE TV";
+        }
         match self.mode {
             StreamMode::Direct => "Direct Play",
             StreamMode::Hls => "HLS Transcode",
@@ -52,6 +137,9 @@ impl NativePlayerState {
     }
 
     pub fn subtitle_label(&self) -> String {
+        if self.is_live {
+            return "Live".into();
+        }
         match self.subtitle_index {
             Some(idx) => self
                 .playback
@@ -63,8 +151,18 @@ impl NativePlayerState {
         }
     }
 
+    pub fn preferred_subtitle_value(&self) -> Option<String> {
+        if self.is_live {
+            return None;
+        }
+        match self.subtitle_index {
+            Some(idx) => self.playback.subtitle_urls.get(idx).map(|s| s.id.clone()),
+            None => Some("off".into()),
+        }
+    }
+
     pub fn cycle_subtitle(&mut self) {
-        if self.playback.subtitle_urls.is_empty() {
+        if self.is_live || self.playback.subtitle_urls.is_empty() {
             self.subtitle_index = None;
             return;
         }
@@ -76,6 +174,9 @@ impl NativePlayerState {
     }
 
     pub fn toggle_mode(&mut self) {
+        if self.is_live {
+            return;
+        }
         self.mode = match self.mode {
             StreamMode::Direct => StreamMode::Hls,
             StreamMode::Hls => StreamMode::Direct,
@@ -83,10 +184,17 @@ impl NativePlayerState {
     }
 
     pub fn duration_secs(&self) -> f64 {
-        self.playback.item.duration_secs.unwrap_or(0.0)
+        if self.is_live {
+            0.0
+        } else {
+            self.playback.item.duration_secs.unwrap_or(0.0)
+        }
     }
 
     pub fn progress_ratio(&self) -> f32 {
+        if self.is_live {
+            return 1.0;
+        }
         let dur = self.duration_secs();
         if dur > 0.0 {
             (self.position_secs / dur).clamp(0.0, 1.0) as f32
@@ -96,11 +204,26 @@ impl NativePlayerState {
     }
 
     pub fn formatted_time(&self) -> String {
+        if self.is_live {
+            return format!("LIVE · {}", format_secs(self.position_secs));
+        }
         format!(
             "{} / {}",
             format_secs(self.position_secs),
             format_secs(self.duration_secs())
         )
+    }
+}
+
+fn extract_origin(url: &str) -> Option<String> {
+    let scheme_end = url.find("://")?;
+    let rest = &url[scheme_end + 3..];
+    let host_end = rest.find('/').unwrap_or(rest.len());
+    let host = &rest[..host_end];
+    if host.is_empty() {
+        None
+    } else {
+        Some(format!("{}://{}", &url[..scheme_end], host))
     }
 }
 

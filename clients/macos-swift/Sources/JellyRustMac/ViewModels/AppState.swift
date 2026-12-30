@@ -84,15 +84,26 @@ final class AppState {
         selectedSection == .iptv || selectedLibrary?.kind.lowercased() == "iptv"
     }
 
+    var iptvLibraries: [LibraryDto] {
+        libraries.filter { $0.kind.lowercased() == "iptv" }
+    }
+
+    var selectedIptvLibrary: LibraryDto? {
+        if let lib = selectedLibrary, lib.kind.lowercased() == "iptv" {
+            return lib
+        }
+        return nil
+    }
+
     var totalIptvCount: Int {
-        libraries.filter { $0.kind.lowercased() == "iptv" }.reduce(0) { $0 + $1.itemCount }
+        iptvLibraries.reduce(0) { $0 + $1.itemCount }
     }
 
     var activeIptvLibraryId: String? {
-        if let lib = selectedLibrary, lib.kind.lowercased() == "iptv" {
+        if let lib = selectedIptvLibrary {
             return lib.id
         }
-        return libraries.first(where: { $0.kind.lowercased() == "iptv" })?.id
+        return iptvLibraries.first?.id
     }
 
     var showLibraryIds: Set<String> {
@@ -271,14 +282,32 @@ final class AppState {
         }
     }
 
+    func selectIptvLibrary(_ libId: String?) {
+        let targetSection: SidebarSection = libId.map { .library($0) } ?? .iptv
+        let currentTarget = selectedIptvLibrary?.id
+        if currentTarget != libId {
+            iptvSelectedCategory = ""
+            iptvSelectedCountry = ""
+        }
+        if selectedSection == targetSection {
+            Task { await loadIptvChannels(libraryId: libId, append: false) }
+        } else {
+            selectedSection = targetSection
+        }
+    }
+
     /// Handles sidebar tab/library switches without clearing cached Movie/Serial catalogs.
     func handleSectionChange() async {
         selectedItem = nil
         activeSeriesDetail = nil
 
         if isShowingIptv {
-            let targetLib = selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil
+            let targetLib = selectedIptvLibrary?.id
             let switchedIptvLib = targetLib != lastLoadedIptvLibraryId
+            if switchedIptvLib {
+                iptvSelectedCategory = ""
+                iptvSelectedCountry = ""
+            }
             if !hasLoadedIptv || iptvChannels.isEmpty || switchedIptvLib {
                 await loadIptvChannels(libraryId: targetLib, append: false)
             }
@@ -342,7 +371,7 @@ final class AppState {
                 isLoadingIptv = false
             }
         }
-        let targetLib = libraryId ?? (selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil)
+        let targetLib = libraryId ?? selectedIptvLibrary?.id
         let offset = append ? iptvChannels.count : 0
         do {
             let resp = try await client.listIptvChannels(
@@ -360,12 +389,10 @@ final class AppState {
                 iptvChannels.append(contentsOf: resp.channels)
             } else {
                 iptvChannels = resp.channels
+                iptvCountries = resp.countries
             }
             iptvTotalCount = resp.totalCount
             iptvCategories = resp.categories
-            if !resp.countries.isEmpty {
-                iptvCountries = resp.countries
-            }
             hasLoadedIptv = true
             lastLoadedIptvLibraryId = targetLib
             iptvError = nil
@@ -383,7 +410,7 @@ final class AppState {
         isCheckingIptvStatus = true
         statusMessage = "Mengecek status online/offline channel IPTV (maks. 200 channel)..."
         defer { isCheckingIptvStatus = false }
-        let targetLib = selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil
+        let targetLib = selectedIptvLibrary?.id
         do {
             let rep = try await client.checkIptvStatus(
                 libraryId: targetLib,

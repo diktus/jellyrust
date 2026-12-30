@@ -187,70 +187,6 @@ struct LibraryView: View {
             }
         }
 
-        if state.totalIptvCount > 0 {
-            Button {
-                state.selectedSection = .iptv
-            } label: {
-                HStack(spacing: 14) {
-                    ZStack {
-                        Circle()
-                            .fill(Color.red.opacity(0.18))
-                            .frame(width: 42, height: 42)
-                        Image(systemName: "dot.radiowaves.left.and.right")
-                            .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(Color.red)
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text("LIVE TV (IPTV)")
-                                .font(.caption.bold())
-                                .foregroundStyle(Color.red)
-                            Text("· \(state.totalIptvCount) Channel")
-                                .font(.caption.bold())
-                                .foregroundStyle(CinemaColors.accentCyanBright)
-                        }
-                        Text("Tonton siaran TV langsung dengan filter kategori & negara")
-                            .font(.subheadline.bold())
-                            .foregroundStyle(CinemaColors.textPrimary)
-                    }
-                    Spacer()
-                    Label("Buka Live TV", systemImage: "chevron.right")
-                        .font(.caption.bold())
-                        .foregroundStyle(CinemaColors.accentCyanBright)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(CinemaColors.border, lineWidth: 1))
-            }
-            .buttonStyle(.plain)
-        }
-
-        if !state.shows.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("Serial TV")
-                        .font(.title3.bold())
-                        .foregroundStyle(CinemaColors.textPrimary)
-                    Spacer()
-                    Button("Lihat Semua →") { state.selectedSection = .shows }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(CinemaColors.accentCyanBright)
-                        .font(.caption.bold())
-                }
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 14) {
-                        ForEach(state.shows.prefix(16)) { show in
-                            SeriesPosterCardView(show: show) {
-                                Task { await state.openSeries(show.id) }
-                            }
-                            .frame(width: 154)
-                        }
-                    }
-                }
-            }
-        }
-
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Film Terbaru")
@@ -292,6 +228,90 @@ struct LibraryView: View {
                             }
                             .frame(width: 154)
                         }
+                    }
+                }
+            }
+        }
+
+        if !state.shows.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Serial TV")
+                        .font(.title3.bold())
+                        .foregroundStyle(CinemaColors.textPrimary)
+                    Spacer()
+                    Button("Lihat Semua →") { state.selectedSection = .shows }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(CinemaColors.accentCyanBright)
+                        .font(.caption.bold())
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: 14) {
+                        ForEach(state.shows.prefix(16)) { show in
+                            SeriesPosterCardView(show: show) {
+                                Task { await state.openSeries(show.id) }
+                            }
+                            .frame(width: 154)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Live TV (IPTV) selalu paling bawah di bawah Serial TV
+        if !state.iptvLibraries.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Live TV (IPTV)")
+                        .font(.title3.bold())
+                        .foregroundStyle(CinemaColors.textPrimary)
+                    Spacer()
+                    Button("Semua Live TV (\(state.totalIptvCount)) →") {
+                        state.selectIptvLibrary(nil)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(CinemaColors.accentCyanBright)
+                    .font(.caption.bold())
+                }
+
+                VStack(spacing: 10) {
+                    ForEach(state.iptvLibraries) { lib in
+                        Button {
+                            state.selectIptvLibrary(lib.id)
+                        } label: {
+                            HStack(spacing: 14) {
+                                ZStack {
+                                    Circle()
+                                        .fill(Color.red.opacity(0.18))
+                                        .frame(width: 42, height: 42)
+                                    Image(systemName: "dot.radiowaves.left.and.right")
+                                        .font(.system(size: 18, weight: .bold))
+                                        .foregroundStyle(Color.red)
+                                }
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(lib.name)
+                                            .font(.subheadline.bold())
+                                            .foregroundStyle(CinemaColors.textPrimary)
+                                        Text("· \(lib.itemCount) Channel")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(CinemaColors.accentCyanBright)
+                                    }
+                                    Text("Sumber Live TV IPTV · filter negara, kategori, dan status online")
+                                        .font(.caption)
+                                        .foregroundStyle(CinemaColors.textSecondary)
+                                }
+                                Spacer()
+                                Label("Buka", systemImage: "chevron.right")
+                                    .font(.caption.bold())
+                                    .foregroundStyle(CinemaColors.accentCyanBright)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 12)
+                            .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 14))
+                            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(CinemaColors.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -474,19 +494,32 @@ struct LibraryView: View {
     @ViewBuilder
     private var iptvSection: some View {
         @Bindable var bindableState = state
-        let titleText = state.selectedLibrary?.kind.lowercased() == "iptv"
-            ? (state.selectedLibrary?.name ?? "Live TV (IPTV)")
-            : "Live TV (IPTV)"
+        let activeIptvLib = state.selectedIptvLibrary
+        let titleText = activeIptvLib?.name ?? "Semua Live TV (IPTV)"
+        let sourceSubtitle: String = {
+            if let lib = activeIptvLib {
+                return "Sumber aktif: \(lib.name) · \(lib.itemCount) channel terindeks"
+            }
+            let count = state.iptvLibraries.count
+            return count > 1
+                ? "Sumber aktif: Gabungan \(count) sumber IPTV · total \(state.totalIptvCount) channel"
+                : "Sumber aktif: Semua Live TV · \(state.totalIptvCount) channel"
+        }()
 
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .center, spacing: 10) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 10, height: 10)
-                    Text("\(titleText) (\(state.iptvTotalCount))")
-                        .font(.title.bold())
-                        .foregroundStyle(CinemaColors.textPrimary)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(Color.green)
+                            .frame(width: 10, height: 10)
+                        Text("\(titleText) (\(state.iptvTotalCount))")
+                            .font(.title.bold())
+                            .foregroundStyle(CinemaColors.textPrimary)
+                    }
+                    Text(sourceSubtitle)
+                        .font(.caption)
+                        .foregroundStyle(CinemaColors.accentCyanBright)
                 }
                 Spacer()
                 Toggle("Hanya Online", isOn: $bindableState.iptvOnlineOnly)
@@ -524,6 +557,31 @@ struct LibraryView: View {
                             .font(.caption.bold())
                     }
                     .buttonStyle(.bordered)
+                }
+            }
+
+            // IPTV Source Switcher Chips (Semua IPTV + masing-masing library IPTV)
+            if !state.iptvLibraries.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        iptvCategoryChip(
+                            title: "Semua IPTV",
+                            count: state.totalIptvCount,
+                            isSelected: activeIptvLib == nil
+                        ) {
+                            state.selectIptvLibrary(nil)
+                        }
+                        ForEach(state.iptvLibraries) { lib in
+                            iptvCategoryChip(
+                                title: lib.name,
+                                count: lib.itemCount,
+                                isSelected: activeIptvLib?.id == lib.id
+                            ) {
+                                state.selectIptvLibrary(lib.id)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
                 }
             }
 

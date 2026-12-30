@@ -64,6 +64,7 @@ fun HomeScreen(
     activeTab: MainTab,
     libraries: List<LibraryDto>,
     selectedLibraryId: String?,
+    selectedIptvLibraryId: String?,
     shows: List<SeriesDto>,
     activeSeriesDetail: SeriesDetailDto?,
     selectedSeasonNumber: Int,
@@ -90,6 +91,7 @@ fun HomeScreen(
     posterUrlFor: (String?) -> String?,
     onSelectTab: (MainTab) -> Unit,
     onSelectLibrary: (String?) -> Unit,
+    onSelectIptvLibrary: (String?) -> Unit,
     onOpenSeries: (String) -> Unit,
     onSelectSeason: (Int) -> Unit,
     onBackToShows: () -> Unit,
@@ -111,6 +113,10 @@ fun HomeScreen(
     onRefreshShowArtwork: (String) -> Unit,
     onLogout: () -> Unit,
 ) {
+    val iptvLibraries = remember(libraries) {
+        libraries.filter { it.kind.equals("iptv", ignoreCase = true) }
+    }
+
     Scaffold(
         containerColor = CinemaColors.Canvas,
         bottomBar = {
@@ -176,7 +182,10 @@ fun HomeScreen(
                         onSelectLibrary(libId)
                         onSelectTab(MainTab.LIBRARY)
                     },
-                    onOpenIptv = { onSelectTab(MainTab.IPTV) },
+                    onOpenIptv = { libId ->
+                        onSelectIptvLibrary(libId)
+                        onSelectTab(MainTab.IPTV)
+                    },
                     onOpenSeries = { sid ->
                         onSelectTab(MainTab.SHOWS)
                         onOpenSeries(sid)
@@ -229,6 +238,9 @@ fun HomeScreen(
                 }
 
                 MainTab.IPTV -> IptvTab(
+                    iptvLibraries = iptvLibraries,
+                    selectedIptvLibraryId = selectedIptvLibraryId,
+                    onSelectIptvLibrary = onSelectIptvLibrary,
                     channels = iptvChannels,
                     categories = iptvCategories,
                     countries = iptvCountries,
@@ -312,7 +324,7 @@ private fun NetflixHomeTab(
     isScanning: Boolean,
     posterUrlFor: (String?) -> String?,
     onOpenLibrary: (String) -> Unit,
-    onOpenIptv: () -> Unit,
+    onOpenIptv: (String?) -> Unit,
     onOpenSeries: (String) -> Unit,
     onOpenItemDetail: (MediaItemDto) -> Unit,
     onPlayItem: (MediaItemDto, Boolean) -> Unit,
@@ -324,6 +336,20 @@ private fun NetflixHomeTab(
         ?: allItems.firstOrNull { it.kind == "movie" }
         ?: allItems.firstOrNull()
     val heroShow = if (heroItem == null) shows.firstOrNull() else null
+    val mediaLibraries = remember(libraries) {
+        libraries
+            .filterNot { it.kind.equals("iptv", ignoreCase = true) }
+            .sortedBy {
+                when (it.kind.lowercase()) {
+                    "movies" -> 0
+                    "shows" -> 1
+                    else -> 2
+                }
+            }
+    }
+    val iptvLibraries = remember(libraries) {
+        libraries.filter { it.kind.equals("iptv", ignoreCase = true) }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -622,11 +648,74 @@ private fun NetflixHomeTab(
             }
         }
 
-        // 3. Per-Library Horizontal Poster Shelves (Movies, Serial TV, Live TV)
-        items(libraries, key = { it.id }) { lib ->
-            if (lib.kind.equals("iptv", ignoreCase = true)) {
+        // 3. Per-Library Horizontal Poster Shelves (Film dulu, lalu Serial TV)
+        items(mediaLibraries, key = { it.id }) { lib ->
+            val isShowsLib = lib.kind.equals("shows", ignoreCase = true)
+            val isMoviesLib = lib.kind.equals("movies", ignoreCase = true)
+            val libShows = if (isShowsLib) shows.filter { it.libraryId == lib.id } else emptyList()
+            val libItems = allItems.filter {
+                it.libraryId == lib.id && (!isMoviesLib || it.kind != "episode")
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ShelfHeader(
+                    title = lib.name,
+                    subtitle = "${lib.itemCount} item",
+                    onSeeAll = { onOpenLibrary(lib.id) },
+                )
+
+                if (isShowsLib && libShows.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(libShows.take(20), key = { it.id }) { show ->
+                            SeriesPosterCard(
+                                show = show,
+                                posterUrl = posterUrlFor(show.posterUrl),
+                                onClick = { onOpenSeries(show.id) },
+                                modifier = Modifier.width(126.dp),
+                            )
+                        }
+                    }
+                } else if (libItems.isNotEmpty()) {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(libItems.take(20), key = { it.id }) { item ->
+                            PosterCard(
+                                item = item,
+                                posterUrl = posterUrlFor(item.posterUrl),
+                                onClick = { onOpenItemDetail(item) },
+                                modifier = Modifier.width(126.dp),
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Belum ada video terindeks di ${lib.name}.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = CinemaColors.TextMuted,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+            }
+        }
+
+        // 4. Live TV (IPTV) selalu paling bawah (di bawah Film & Serial TV)
+        if (iptvLibraries.isNotEmpty()) {
+            val totalIptv = iptvLibraries.sumOf { it.itemCount }
+            item(key = "home-iptv-header") {
+                ShelfHeader(
+                    title = "Live TV (IPTV)",
+                    subtitle = "$totalIptv channel",
+                    onSeeAll = { onOpenIptv(null) },
+                )
+            }
+            items(iptvLibraries, key = { "iptv-${it.id}" }) { lib ->
                 Surface(
-                    onClick = onOpenIptv,
+                    onClick = { onOpenIptv(lib.id) },
                     color = CinemaColors.Surface,
                     shape = RoundedCornerShape(14.dp),
                     border = BorderStroke(1.dp, CinemaColors.Border),
@@ -680,56 +769,6 @@ private fun NetflixHomeTab(
                             tint = CinemaColors.AccentCyanBright,
                         )
                     }
-                }
-                return@items
-            }
-
-            val isShowsLib = lib.kind.equals("shows", ignoreCase = true)
-            val libShows = if (isShowsLib) shows.filter { it.libraryId == lib.id } else emptyList()
-            val libItems = allItems.filter { it.libraryId == lib.id }
-
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ShelfHeader(
-                    title = lib.name,
-                    subtitle = "${lib.itemCount} item",
-                    onSeeAll = { onOpenLibrary(lib.id) },
-                )
-
-                if (isShowsLib && libShows.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(libShows.take(20), key = { it.id }) { show ->
-                            SeriesPosterCard(
-                                show = show,
-                                posterUrl = posterUrlFor(show.posterUrl),
-                                onClick = { onOpenSeries(show.id) },
-                                modifier = Modifier.width(126.dp),
-                            )
-                        }
-                    }
-                } else if (libItems.isNotEmpty()) {
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        items(libItems.take(20), key = { it.id }) { item ->
-                            PosterCard(
-                                item = item,
-                                posterUrl = posterUrlFor(item.posterUrl),
-                                onClick = { onOpenItemDetail(item) },
-                                modifier = Modifier.width(126.dp),
-                            )
-                        }
-                    }
-                } else {
-                    Text(
-                        text = "Belum ada video terindeks di ${lib.name}.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = CinemaColors.TextMuted,
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
                 }
             }
         }
@@ -1229,6 +1268,9 @@ private fun SearchTab(
 
 @Composable
 private fun IptvTab(
+    iptvLibraries: List<LibraryDto>,
+    selectedIptvLibraryId: String?,
+    onSelectIptvLibrary: (String?) -> Unit,
     channels: List<IptvChannelDto>,
     categories: List<IptvCategoryDto>,
     countries: List<IptvCategoryDto>,
@@ -1256,38 +1298,65 @@ private fun IptvTab(
     onScanIptv: () -> Unit,
 ) {
     var showCountryMenu by remember { mutableStateOf(false) }
+    val activeIptvLib = remember(iptvLibraries, selectedIptvLibraryId) {
+        iptvLibraries.firstOrNull { it.id == selectedIptvLibraryId }
+    }
+    val totalAllIptv = remember(iptvLibraries) { iptvLibraries.sumOf { it.itemCount } }
+    val headerTitle = activeIptvLib?.name ?: "Semua Live TV"
+    val sourceSubtitle = when {
+        activeIptvLib != null -> "Sumber aktif: ${activeIptvLib.name} • ${activeIptvLib.itemCount} channel"
+        iptvLibraries.size > 1 -> "Sumber aktif: Gabungan ${iptvLibraries.size} sumber IPTV"
+        iptvLibraries.size == 1 -> "Sumber aktif: ${iptvLibraries.first().name}"
+        else -> "Sumber aktif: Live TV (IPTV)"
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        // Header with green live dot + total channel count + Admin Cek Status / Update buttons
+        // Header with green live dot + active IPTV source title & subtitle + Admin buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF22C55E)),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF22C55E)),
+                    )
+                    Text(
+                        text = "$headerTitle ($totalCount)",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = CinemaColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 Text(
-                    text = "Live TV ($totalCount)",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = CinemaColors.TextPrimary,
+                    text = sourceSubtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CinemaColors.AccentCyanBright,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
 
             if (isAdmin) {
+                Spacer(Modifier.width(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = onCheckStatus,
@@ -1315,6 +1384,30 @@ private fun IptvTab(
                     }
                 }
             }
+        }
+
+        // IPTV Source Switcher Chips (Semua IPTV + masing-masing library IPTV)
+        if (iptvLibraries.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                item(key = "iptv-src-all") {
+                    FilterChip(
+                        selected = activeIptvLib == null,
+                        onClick = { onSelectIptvLibrary(null) },
+                        label = { Text("Semua IPTV ($totalAllIptv)") },
+                    )
+                }
+                items(iptvLibraries, key = { "iptv-src-${it.id}" }) { lib ->
+                    FilterChip(
+                        selected = activeIptvLib?.id == lib.id,
+                        onClick = { onSelectIptvLibrary(lib.id) },
+                        label = { Text("${lib.name} (${lib.itemCount})") },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
 
         // Search bar + Country selector button

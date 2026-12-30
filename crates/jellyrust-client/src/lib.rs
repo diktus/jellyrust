@@ -1,9 +1,9 @@
 use jellyrust_core::{
     ApiErrorBody, ApiKeyDto, ArtworkRefreshResult, AuthResponse, AuthenticateRequest,
-    CreateApiKeyRequest, CreateLibraryRequest, ItemsResponse, LibraryDto, MediaItemDto,
-    PlaybackInfoDto, PlaybackProgressDto, PlaybackProgressRequest, PublicSystemInfo,
-    RegisterRequest, ScanReport, SeasonDto, SeriesDetailDto, SeriesListResponse, StreamMode,
-    StreamUrls, SubtitleUrlDto, UserDto,
+    CreateApiKeyRequest, CreateLibraryRequest, IptvChannelsResponse, IptvHealthCheckResponse,
+    ItemsResponse, LibraryDto, MediaItemDto, PlaybackInfoDto, PlaybackProgressDto,
+    PlaybackProgressRequest, PublicSystemInfo, RegisterRequest, ScanReport, SeasonDto,
+    SeriesDetailDto, SeriesListResponse, StreamMode, StreamUrls, SubtitleUrlDto, UserDto,
 };
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::de::DeserializeOwned;
@@ -383,6 +383,135 @@ impl JellyRustClient {
             .send()
             .await?;
         Self::parse_response(resp).await
+    }
+
+    pub async fn set_subtitle_preference(
+        &self,
+        item_id: &str,
+        preferred_subtitle: Option<&str>,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "preferred_subtitle": preferred_subtitle,
+        });
+        let resp = self
+            .apply_auth(
+                self.http
+                    .post(self.url(&format!("/Items/{item_id}/SubtitlePreference"))),
+            )
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            let message = match resp.json::<ApiErrorBody>().await {
+                Ok(body) => format!("{}: {}", body.code, body.message),
+                Err(_) => status.to_string(),
+            };
+            Err(ClientError::Api { status, message })
+        }
+    }
+
+    // --- Live TV (IPTV) APIs ---
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn list_iptv_channels(
+        &self,
+        library_id: Option<&str>,
+        category: Option<&str>,
+        country: Option<&str>,
+        search: Option<&str>,
+        hide_offline: bool,
+        online_only: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<IptvChannelsResponse, ClientError> {
+        let mut req = self.apply_auth(self.http.get(self.url("/Iptv/Channels")));
+        let mut params: Vec<(&str, String)> = vec![
+            ("limit", limit.to_string()),
+            ("offset", offset.to_string()),
+        ];
+        if let Some(lib) = library_id.filter(|s| !s.trim().is_empty()) {
+            params.push(("library_id", lib.trim().to_string()));
+        }
+        if let Some(cat) = category.filter(|s| !s.trim().is_empty()) {
+            params.push(("category", cat.trim().to_string()));
+        }
+        if let Some(c) = country.filter(|s| !s.trim().is_empty()) {
+            params.push(("country", c.trim().to_string()));
+        }
+        if let Some(q) = search.filter(|s| !s.trim().is_empty()) {
+            params.push(("search", q.trim().to_string()));
+        }
+        if online_only {
+            params.push(("online_only", "true".to_string()));
+        } else if hide_offline {
+            params.push(("hide_offline", "true".to_string()));
+        }
+        req = req.query(&params);
+        let resp = req.send().await?;
+        Self::parse_response(resp).await
+    }
+
+    pub async fn check_iptv_status(
+        &self,
+        library_id: Option<&str>,
+        country: Option<&str>,
+        category: Option<&str>,
+        search: Option<&str>,
+        limit: i64,
+    ) -> Result<IptvHealthCheckResponse, ClientError> {
+        let body = serde_json::json!({
+            "library_id": library_id.filter(|s| !s.trim().is_empty()),
+            "country": country.filter(|s| !s.trim().is_empty()),
+            "category": category.filter(|s| !s.trim().is_empty()),
+            "search": search.filter(|s| !s.trim().is_empty()),
+            "limit": limit,
+        });
+        let resp = self
+            .apply_auth(self.http.post(self.url("/Iptv/CheckStatus")))
+            .json(&body)
+            .send()
+            .await?;
+        Self::parse_response(resp).await
+    }
+
+    pub async fn report_iptv_status(
+        &self,
+        channel_id: &str,
+        online: bool,
+    ) -> Result<(), ClientError> {
+        let body = serde_json::json!({
+            "status": if online { "online" } else { "offline" },
+        });
+        let resp = self
+            .apply_auth(
+                self.http
+                    .post(self.url(&format!("/Iptv/Channels/{channel_id}/Status"))),
+            )
+            .json(&body)
+            .send()
+            .await?;
+        let status = resp.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(ClientError::Api {
+                status,
+                message: status.to_string(),
+            })
+        }
+    }
+
+    pub fn iptv_proxy_stream_url(&self, channel_id: &str) -> String {
+        match self.token.as_deref() {
+            Some(tok) if !tok.is_empty() => format!(
+                "{}/Iptv/Channels/{channel_id}/stream.m3u8?api_key={tok}",
+                self.base_url
+            ),
+            _ => format!("{}/Iptv/Channels/{channel_id}/stream.m3u8", self.base_url),
+        }
     }
 
     pub async fn get_playback_info(&self, item_id: &str) -> Result<PlaybackInfoDto, ClientError> {

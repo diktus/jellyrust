@@ -26,6 +26,23 @@ export struct SeasonTabView {
     episode-count: int,
 }
 
+export struct IptvChannelView {
+    id: string,
+    library-id: string,
+    name: string,
+    category: string,
+    country: string,
+    status: string,
+    status-label: string,
+    now-playing: string,
+}
+
+export struct IptvChipView {
+    id: string,
+    label: string,
+    selected: bool,
+}
+
 export component AppWindow inherits Window {
     title: "JellyRust — Cinema Player (Slint)";
     icon: @image-url("../assets/icon.png");
@@ -44,11 +61,13 @@ export component AppWindow inherits Window {
     in-out property <bool> transcoding-enabled: false;
     in-out property <string> server-mode-label: "Direct Play Only (STB 1GB)";
 
-    // Navigation mode matched to Android v0.2:
-    // "home" | "library" | "shows" | "search" | "series-detail" | "item-detail"
+    // Navigation mode matched to Android & macOS:
+    // "home" | "library" | "shows" | "iptv" | "search" | "series-detail" | "item-detail"
     in-out property <string> view-mode: "home";
     in-out property <bool> filter-unwatched: false;
     in-out property <[LibraryView]> libraries: [];
+    in-out property <[LibraryView]> iptv-libraries: [];
+    in-out property <int> total-iptv-count: 0;
     in-out property <[MediaItemView]> resume-items: [];
     in-out property <[MediaItemView]> items: [];
     in-out property <[SeriesView]> shows: [];
@@ -65,7 +84,24 @@ export component AppWindow inherits Window {
     in-out property <int> active-season-number: 1;
     in-out property <string> active-library-id: "";
     in-out property <string> active-library-title: "Semua Pustaka";
+    in-out property <bool> active-library-is-shows: false;
     in-out property <string> search-query: "";
+
+    // Live TV (IPTV) state
+    in-out property <string> iptv-active-library-id: "";
+    in-out property <string> iptv-header-title: "Semua Live TV (IPTV)";
+    in-out property <string> iptv-source-subtitle: "Sumber aktif: Semua Live TV";
+    in-out property <int> iptv-total-count: 0;
+    in-out property <int> iptv-loaded-count: 0;
+    in-out property <string> iptv-search-query: "";
+    in-out property <bool> iptv-online-only: false;
+    in-out property <bool> iptv-hide-offline: false;
+    in-out property <bool> iptv-loading: false;
+    in-out property <bool> iptv-checking: false;
+    in-out property <[IptvChipView]> iptv-source-chips: [];
+    in-out property <[IptvChipView]> iptv-country-chips: [];
+    in-out property <[IptvChipView]> iptv-category-chips: [];
+    in-out property <[IptvChannelView]> iptv-channels: [];
 
     // Native Video Frame, Playback & Codec Info state
     in-out property <bool> player-active: false;
@@ -93,11 +129,22 @@ export component AppWindow inherits Window {
     callback request-login(string, string, string);
     callback request-register(string, string, string);
     callback request-logout();
+    callback request-refresh();
     callback select-home();
     callback select-library(string, string);
     callback select-shows-view();
+    callback select-iptv-view(string);
     callback select-search-view();
     callback toggle-unwatched-filter();
+    callback iptv-search-changed(string);
+    callback select-iptv-country(string);
+    callback select-iptv-category(string);
+    callback toggle-iptv-online-only();
+    callback toggle-iptv-hide-offline();
+    callback iptv-load-more();
+    callback iptv-check-status();
+    callback iptv-scan-active();
+    callback play-iptv-channel(string);
     callback open-item-detail(string);
     callback open-series(string);
     callback select-season(int);
@@ -352,7 +399,33 @@ export component AppWindow inherits Window {
                         TouchArea { clicked => { root.select-shows-view(); } }
                     }
 
-                    // Tab 4: Cari
+                    // Tab 4: Live TV (IPTV)
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        background: (view-mode == "iptv" && iptv-active-library-id == "") ? Theme.accent-soft : transparent;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            Text {
+                                text: "Live TV (IPTV)";
+                                color: (view-mode == "iptv" && iptv-active-library-id == "") ? Theme.accent-bright : Theme.text-secondary;
+                                font-size: 13px;
+                                font-weight: (view-mode == "iptv" && iptv-active-library-id == "") ? 700 : 500;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            if root.total-iptv-count > 0 : Text {
+                                text: root.total-iptv-count;
+                                color: Theme.text-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        TouchArea { clicked => { root.select-iptv-view(""); } }
+                    }
+
+                    // Tab 5: Cari
                     Rectangle {
                         height: 36px;
                         border-radius: Theme.radius-sm;
@@ -376,13 +449,13 @@ export component AppWindow inherits Window {
                         for lib in root.libraries : Rectangle {
                             height: 34px;
                             border-radius: Theme.radius-sm;
-                            background: (view-mode == "library" && active-library-id == lib.id) ? Theme.accent-soft : transparent;
+                            background: ((view-mode == "library" && active-library-id == lib.id) || (view-mode == "iptv" && iptv-active-library-id == lib.id)) ? Theme.accent-soft : transparent;
                             HorizontalLayout {
                                 padding-left: 12px;
                                 padding-right: 10px;
                                 Text {
                                     text: lib.name;
-                                    color: (view-mode == "library" && active-library-id == lib.id) ? Theme.accent-bright : Theme.text-secondary;
+                                    color: ((view-mode == "library" && active-library-id == lib.id) || (view-mode == "iptv" && iptv-active-library-id == lib.id)) ? Theme.accent-bright : Theme.text-secondary;
                                     font-size: 13px;
                                     vertical-alignment: center;
                                     horizontal-stretch: 1;
@@ -425,7 +498,7 @@ export component AppWindow inherits Window {
                     }
 
                     HorizontalLayout {
-                        spacing: 8px;
+                        spacing: 6px;
                         Text {
                             text: current-user;
                             color: Theme.text-primary;
@@ -436,7 +509,24 @@ export component AppWindow inherits Window {
                             overflow: elide;
                         }
                         Rectangle {
-                            width: 64px;
+                            width: 62px;
+                            height: 28px;
+                            border-radius: 6px;
+                            background: Theme.bg-elevated;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+                            Text {
+                                text: "↻ Sync";
+                                color: Theme.accent-bright;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.request-refresh(); } }
+                        }
+                        Rectangle {
+                            width: 58px;
                             height: 28px;
                             border-radius: 6px;
                             background: Theme.bg-elevated;
@@ -721,6 +811,94 @@ export component AppWindow inherits Window {
                                 }
                             }
                         }
+
+                        // Live TV (IPTV) selalu paling bawah di bawah Serial TV
+                        if root.iptv-libraries.length > 0 : VerticalLayout {
+                            spacing: 10px;
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Text {
+                                    text: "Live TV (IPTV)";
+                                    color: Theme.text-primary;
+                                    font-size: 18px;
+                                    font-weight: 700;
+                                }
+                                Rectangle {
+                                    width: 170px;
+                                    height: 28px;
+                                    Text {
+                                        text: "Semua Live TV (" + root.total-iptv-count + ") →";
+                                        color: Theme.accent-bright;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                    TouchArea { clicked => { root.select-iptv-view(""); } }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: 8px;
+                                for ilib in root.iptv-libraries : Rectangle {
+                                    height: 62px;
+                                    border-radius: Theme.radius-md;
+                                    background: ilib-ta.has-hover ? Theme.bg-elevated : Theme.bg-card;
+                                    border-color: ilib-ta.has-hover ? Theme.accent : Theme.border-subtle;
+                                    border-width: 1px;
+
+                                    HorizontalLayout {
+                                        padding-left: 16px;
+                                        padding-right: 16px;
+                                        spacing: 12px;
+
+                                        Rectangle {
+                                            width: 36px;
+                                            height: 36px;
+                                            y: 13px;
+                                            border-radius: 18px;
+                                            background: #ef44442e;
+                                            Text {
+                                                text: "●";
+                                                color: #ff5252;
+                                                font-size: 14px;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 2px;
+                                            Text {
+                                                text: ilib.name + " · " + ilib.item-count + " channel";
+                                                color: Theme.text-primary;
+                                                font-size: 14px;
+                                                font-weight: 700;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: "Sumber Live TV IPTV · filter negara, kategori, dan status online";
+                                                color: Theme.text-secondary;
+                                                font-size: 11px;
+                                                overflow: elide;
+                                            }
+                                        }
+
+                                        Text {
+                                            text: "Buka →";
+                                            color: Theme.accent-bright;
+                                            font-size: 12px;
+                                            font-weight: 700;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                    ilib-ta := TouchArea {
+                                        clicked => { root.select-iptv-view(ilib.id); }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -740,7 +918,7 @@ export component AppWindow inherits Window {
                             vertical-alignment: center;
                         }
 
-                        Rectangle {
+                        if !active-library-is-shows : Rectangle {
                             width: 138px;
                             height: 34px;
                             border-radius: Theme.radius-sm;
@@ -775,7 +953,93 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    ScrollView {
+                    if active-library-is-shows : ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 12px;
+                            for show in root.shows : Rectangle {
+                                height: 132px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.bg-card;
+                                border-color: Theme.border-subtle;
+                                border-width: 1px;
+
+                                HorizontalLayout {
+                                    padding: 12px;
+                                    spacing: 14px;
+
+                                    Rectangle {
+                                        width: 74px;
+                                        height: 108px;
+                                        border-radius: 8px;
+                                        background: #1a202d;
+                                        clip: true;
+
+                                        if show.has-poster : Image {
+                                            width: 100%;
+                                            height: 100%;
+                                            source: show.poster;
+                                            image-fit: cover;
+                                        }
+                                        if !show.has-poster : Text {
+                                            text: "TV";
+                                            color: Theme.accent-bright;
+                                            font-weight: 700;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 5px;
+                                        alignment: center;
+
+                                        Text { text: show.name; color: Theme.text-primary; font-size: 16px; font-weight: 700; }
+                                        Text { text: show.meta; color: Theme.accent-bright; font-size: 12px; font-weight: 600; }
+                                        if show.overview != "" : Text { text: show.overview; color: Theme.text-secondary; font-size: 12px; overflow: elide; }
+
+                                        HorizontalLayout {
+                                            spacing: 8px;
+                                            Rectangle {
+                                                width: 128px;
+                                                height: 32px;
+                                                border-radius: 6px;
+                                                background: Theme.play-white;
+                                                Text {
+                                                    text: "Buka Seasons";
+                                                    color: Theme.play-white-ink;
+                                                    font-size: 12px;
+                                                    font-weight: 700;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                TouchArea { clicked => { root.open-series(show.id); } }
+                                            }
+                                            if is-admin : Rectangle {
+                                                width: 124px;
+                                                height: 32px;
+                                                border-radius: 6px;
+                                                background: Theme.bg-elevated;
+                                                border-color: Theme.border-subtle;
+                                                border-width: 1px;
+                                                Text {
+                                                    text: "Refresh Poster";
+                                                    color: Theme.text-primary;
+                                                    font-size: 12px;
+                                                    horizontal-alignment: center;
+                                                    vertical-alignment: center;
+                                                }
+                                                TouchArea { clicked => { root.refresh-series-poster(show.id); } }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if !active-library-is-shows : ScrollView {
                         vertical-stretch: 1;
                         VerticalLayout {
                             spacing: 10px;
@@ -785,6 +1049,320 @@ export component AppWindow inherits Window {
                                 open-clicked(id) => { root.open-item-detail(id); }
                                 play-clicked(id) => { root.play-item(id, item.has-resume); }
                                 refresh-thumb-clicked(id) => { root.refresh-item-thumb(id); }
+                            }
+                        }
+                    }
+                }
+
+                // ================= VIEW 2B: LIVE TV (IPTV + EPG + SOURCE SWITCHER) =================
+                if view-mode == "iptv" : VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 12px;
+
+                    // Header: Active IPTV source title + subtitle + status/admin actions
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 3px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                Rectangle {
+                                    width: 10px;
+                                    height: 10px;
+                                    y: 8px;
+                                    border-radius: 5px;
+                                    background: #22c55e;
+                                }
+                                Text {
+                                    text: iptv-header-title + " (" + iptv-total-count + ")";
+                                    color: Theme.text-primary;
+                                    font-size: 22px;
+                                    font-weight: 800;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                text: iptv-source-subtitle;
+                                color: Theme.accent-bright;
+                                font-size: 12px;
+                                font-weight: 600;
+                                overflow: elide;
+                            }
+                        }
+
+                        Rectangle {
+                            width: 118px;
+                            height: 34px;
+                            border-radius: Theme.radius-sm;
+                            background: iptv-online-only ? #22c55e33 : Theme.bg-elevated;
+                            border-color: iptv-online-only ? #22c55e : Theme.border-subtle;
+                            border-width: 1px;
+                            Text {
+                                text: iptv-online-only ? "✓ Hanya Online" : "Hanya Online";
+                                color: iptv-online-only ? #4ade80 : Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.toggle-iptv-online-only(); } }
+                        }
+
+                        Rectangle {
+                            width: 146px;
+                            height: 34px;
+                            border-radius: Theme.radius-sm;
+                            background: iptv-hide-offline ? Theme.accent-soft : Theme.bg-elevated;
+                            border-color: iptv-hide-offline ? Theme.accent : Theme.border-subtle;
+                            border-width: 1px;
+                            Text {
+                                text: iptv-hide-offline ? "✓ Sembunyi Offline" : "Sembunyi Offline";
+                                color: iptv-hide-offline ? Theme.accent-bright : Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.toggle-iptv-hide-offline(); } }
+                        }
+
+                        if is-admin : Rectangle {
+                            width: 102px;
+                            height: 34px;
+                            border-radius: Theme.radius-sm;
+                            background: Theme.bg-elevated;
+                            border-color: Theme.border-subtle;
+                            border-width: 1px;
+                            Text {
+                                text: iptv-checking ? "Mengecek..." : "Cek Status";
+                                color: Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.iptv-check-status(); } }
+                        }
+
+                        if is-admin : Rectangle {
+                            width: 118px;
+                            height: 34px;
+                            border-radius: Theme.radius-sm;
+                            background: Theme.accent;
+                            Text {
+                                text: "Update Channel";
+                                color: Theme.accent-ink;
+                                font-size: 12px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea { clicked => { root.iptv-scan-active(); } }
+                        }
+                    }
+
+                    // IPTV Source Switcher Chips
+                    if root.iptv-source-chips.length > 0 : ScrollView {
+                        height: 38px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            for chip in root.iptv-source-chips : Rectangle {
+                                height: 32px;
+                                min-width: 110px;
+                                border-radius: 16px;
+                                background: chip.selected ? Theme.accent : Theme.bg-elevated;
+                                border-color: chip.selected ? Theme.accent : Theme.border-subtle;
+                                border-width: 1px;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    Text {
+                                        text: chip.label;
+                                        color: chip.selected ? Theme.accent-ink : Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea { clicked => { root.select-iptv-view(chip.id); } }
+                            }
+                        }
+                    }
+
+                    // Search Box
+                    LineEdit {
+                        placeholder-text: "Cari nama channel TV (mis. RCTI, SCTV, CNN, HBO, Sports)...";
+                        text <=> root.iptv-search-query;
+                        edited(q) => { root.iptv-search-changed(q); }
+                    }
+
+                    // Country Filter Chips
+                    if root.iptv-country-chips.length > 0 : ScrollView {
+                        height: 36px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for chip in root.iptv-country-chips : Rectangle {
+                                height: 30px;
+                                min-width: 72px;
+                                border-radius: 15px;
+                                background: chip.selected ? Theme.accent-soft : Theme.bg-card;
+                                border-color: chip.selected ? Theme.accent : Theme.border-subtle;
+                                border-width: 1px;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: chip.label;
+                                        color: chip.selected ? Theme.accent-bright : Theme.text-secondary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea { clicked => { root.select-iptv-country(chip.id); } }
+                            }
+                        }
+                    }
+
+                    // Category Filter Chips
+                    if root.iptv-category-chips.length > 0 : ScrollView {
+                        height: 36px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for chip in root.iptv-category-chips : Rectangle {
+                                height: 30px;
+                                min-width: 82px;
+                                border-radius: 15px;
+                                background: chip.selected ? Theme.accent-soft : Theme.bg-card;
+                                border-color: chip.selected ? Theme.accent : Theme.border-subtle;
+                                border-width: 1px;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    Text {
+                                        text: chip.label;
+                                        color: chip.selected ? Theme.accent-bright : Theme.text-secondary;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea { clicked => { root.select-iptv-category(chip.id); } }
+                            }
+                        }
+                    }
+
+                    if iptv-loading && root.iptv-channels.length == 0 : Text {
+                        text: "Memuat daftar channel Live TV...";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                    }
+
+                    if !iptv-loading && root.iptv-channels.length == 0 : Text {
+                        text: "Belum ada channel IPTV untuk filter ini. Ubah filter atau klik Update Channel.";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                    }
+
+                    ScrollView {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            spacing: 8px;
+                            for ch in root.iptv-channels : Rectangle {
+                                height: ch.now-playing != "" ? 76px : 62px;
+                                border-radius: Theme.radius-md;
+                                background: ch-ta.has-hover ? Theme.bg-elevated : Theme.bg-card;
+                                border-color: ch-ta.has-hover ? Theme.accent : Theme.border-subtle;
+                                border-width: 1px;
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 12px;
+
+                                    // Status Badge Pill
+                                    Rectangle {
+                                        width: 68px;
+                                        height: 24px;
+                                        y: ch.now-playing != "" ? 26px : 19px;
+                                        border-radius: 12px;
+                                        background: ch.status == "online" ? #22c55e28 : (ch.status == "offline" ? #64748b28 : Theme.accent-soft);
+                                        border-color: ch.status == "online" ? #22c55e : (ch.status == "offline" ? #64748b : Theme.accent);
+                                        border-width: 1px;
+                                        Text {
+                                            text: ch.status-label;
+                                            color: ch.status == "online" ? #4ade80 : (ch.status == "offline" ? #94a3b8 : Theme.accent-bright);
+                                            font-size: 10px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: ch.name;
+                                            color: ch.status == "offline" ? Theme.text-muted : Theme.text-primary;
+                                            font-size: 14px;
+                                            font-weight: 700;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: ch.country != "" ? (ch.category + " · " + ch.country) : ch.category;
+                                            color: Theme.text-secondary;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                        if ch.now-playing != "" : Text {
+                                            text: "Sedang tayang: " + ch.now-playing;
+                                            color: Theme.accent-bright;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        width: 96px;
+                                        height: 32px;
+                                        y: ch.now-playing != "" ? 22px : 15px;
+                                        border-radius: 6px;
+                                        background: Theme.play-white;
+                                        Text {
+                                            text: "▶ Putar";
+                                            color: Theme.play-white-ink;
+                                            font-size: 12px;
+                                            font-weight: 800;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                ch-ta := TouchArea {
+                                    clicked => { root.play-iptv-channel(ch.id); }
+                                }
+                            }
+
+                            if root.iptv-loaded-count < root.iptv-total-count : Rectangle {
+                                height: 38px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.bg-elevated;
+                                border-color: Theme.border-subtle;
+                                border-width: 1px;
+                                Text {
+                                    text: iptv-loading ? "Memuat..." : ("Muat Lebih Banyak (" + root.iptv-loaded-count + " / " + root.iptv-total-count + ")");
+                                    color: Theme.accent-bright;
+                                    font-size: 12px;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea { clicked => { root.iptv-load-more(); } }
                             }
                         }
                     }
