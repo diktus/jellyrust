@@ -397,11 +397,26 @@ async fn proxy_http_stream(
     }
 
     let upstream = req.send().await.map_err(|e| {
+        crate::debug_log::push(
+            "iptv",
+            "ERROR",
+            format!("Proxy upstream gagal ({target_url}): {e}"),
+        );
         AppError::ServiceUnavailable(format!("Stream IPTV tidak dapat dijangkau: {e}"))
     })?;
 
     let status = upstream.status();
     if !status.is_success() && status != StatusCode::PARTIAL_CONTENT {
+        crate::debug_log::push(
+            "iptv",
+            "ERROR",
+            format!(
+                "Proxy upstream HTTP {status} url={} ref={} ua={}",
+                upstream.url(),
+                http_referrer.unwrap_or("-"),
+                http_user_agent.map(|_| "custom").unwrap_or("default")
+            ),
+        );
         return Err(AppError::ServiceUnavailable(format!(
             "Stream IPTV mengembalikan HTTP {status}"
         )));
@@ -427,10 +442,26 @@ async fn proxy_http_stream(
 
     if is_declared_m3u8 {
         let bytes = upstream.bytes().await.map_err(|e| {
+            crate::debug_log::push("iptv", "ERROR", format!("Gagal baca manifest M3U8 ({final_url}): {e}"));
             AppError::ServiceUnavailable(format!("Gagal membaca manifest HLS: {e}"))
         })?;
         let text = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token, channel_id);
+        let first_lines: String = text
+            .lines()
+            .take(3)
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .join(" | ");
+        crate::debug_log::push(
+            "iptv",
+            "INFO",
+            format!(
+                "M3U8 OK HTTP {status} ct={ct} bytes={} lines={} url={final_url} head=[{first_lines}]",
+                bytes.len(),
+                rewritten.lines().count()
+            ),
+        );
         return Ok((
             StatusCode::OK,
             [
@@ -454,6 +485,7 @@ async fn proxy_http_stream(
     let first_chunk = match upstream_stream.next().await {
         Some(Ok(chunk)) => chunk,
         Some(Err(e)) => {
+            crate::debug_log::push("iptv", "ERROR", format!("Gagal baca chunk awal ({final_url}): {e}"));
             return Err(AppError::ServiceUnavailable(format!(
                 "Gagal membaca stream IPTV: {e}"
             )));
@@ -476,6 +508,14 @@ async fn proxy_http_stream(
         }
         let text = String::from_utf8_lossy(&buf);
         let rewritten = rewrite_m3u8_playlist(&text, &final_url, raw_token, channel_id);
+        crate::debug_log::push(
+            "iptv",
+            "INFO",
+            format!(
+                "Sniffed M3U8 OK HTTP {status} ct={ct} bytes={} url={final_url}",
+                buf.len()
+            ),
+        );
         return Ok((
             StatusCode::OK,
             [
@@ -522,19 +562,31 @@ pub async fn proxy_channel_stream(
     Path(id): Path<String>,
 ) -> AppResult<Response> {
     let _permit = iptv_proxy_semaphore().try_acquire().map_err(|_| {
+        crate::debug_log::push("iptv", "WARN", "Batas 32 koneksi proxy IPTV tercapai");
         AppError::ServiceUnavailable("Batas maksimum koneksi proxy IPTV tercapai".into())
     })?;
 
-    let row = sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
-        "SELECT stream_url, http_referrer, http_user_agent FROM iptv_channels WHERE id = ?",
+    let row = sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
+        "SELECT name, stream_url, http_referrer, http_user_agent FROM iptv_channels WHERE id = ?",
     )
     .bind(&id)
     .fetch_optional(&state.pool)
     .await?;
 
-    let Some((stream_url, http_referrer, http_user_agent)) = row else {
+    let Some((ch_name, stream_url, http_referrer, http_user_agent)) = row else {
+        crate::debug_log::push("iptv", "WARN", format!("Channel tidak ditemukan: id={id}"));
         return Err(AppError::NotFound("IPTV channel not found".into()));
     };
+
+    crate::debug_log::push(
+        "iptv",
+        "INFO",
+        format!(
+            "Play channel '{ch_name}' (id={id}) url={stream_url} ref={} ua={}",
+            http_referrer.as_deref().unwrap_or("-"),
+            http_user_agent.as_deref().map(|_| "custom").unwrap_or("default")
+        ),
+    );
 
     proxy_http_stream(
         &stream_url,
@@ -554,6 +606,7 @@ pub async fn proxy_url(
     Query(query): Query<IptvProxyQuery>,
 ) -> AppResult<Response> {
     let _permit = iptv_proxy_semaphore().try_acquire().map_err(|_| {
+        crate::debug_log::push("iptv", "WARN", "Batas 32 koneksi proxy segmen IPTV tercapai");
         AppError::ServiceUnavailable("Batas maksimum koneksi proxy IPTV tercapai".into())
     })?;
 

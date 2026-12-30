@@ -1591,8 +1591,81 @@
       folder: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
       admin: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
       users: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+      logs: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>`,
       play: `<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>`,
     };
+
+    const CLIENT_LOG_KEY = "jellyrust_client_debug_logs";
+    function getLocalDebugLogs() {
+      try {
+        const raw = localStorage.getItem(CLIENT_LOG_KEY);
+        const arr = raw ? JSON.parse(raw) : [];
+        return Array.isArray(arr) ? arr : [];
+      } catch {
+        return [];
+      }
+    }
+    function clearLocalDebugLogs() {
+      try { localStorage.removeItem(CLIENT_LOG_KEY); } catch {}
+    }
+    function logClientDebug(level, message) {
+      const lvl = String(level || "INFO").toUpperCase();
+      const msg = String(message || "").slice(0, 500);
+      const entry = {
+        timestamp: new Date().toISOString(),
+        source: "browser",
+        level: lvl,
+        message: msg,
+      };
+      try {
+        const arr = getLocalDebugLogs();
+        arr.push(entry);
+        if (arr.length > 150) arr.splice(0, arr.length - 150);
+        localStorage.setItem(CLIENT_LOG_KEY, JSON.stringify(arr));
+      } catch {}
+      if (state.token) {
+        fetch("/Admin/DebugLogs/Client", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${state.token}`,
+            "X-Emby-Token": state.token,
+          },
+          body: JSON.stringify({ level: lvl, source: "browser", message: msg }),
+        }).catch(() => {});
+      }
+    }
+    async function copyTextSafe(text) {
+      try {
+        if (navigator.clipboard && window.isSecureContext) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.top = "-9999px";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, ta.value.length);
+        const ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+    window.addEventListener("error", (ev) => {
+      logClientDebug("ERROR", `JS Error: ${ev.message || "unknown"} (${ev.filename || ""}:${ev.lineno || 0})`);
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      const reason = ev.reason && ev.reason.message ? ev.reason.message : String(ev.reason || "rejected");
+      logClientDebug("ERROR", `Unhandled Promise: ${reason}`);
+    });
 
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, (m) => (
@@ -1835,13 +1908,18 @@
           <div class="nav-group-label">Administrasi</div>
           <ul class="nav-list">
             <li>
-              <button class="nav-item" data-nav="admin" ${cur.type === "admin" && cur.tab !== "users" ? 'aria-current="page"' : ""}>
+              <button class="nav-item" data-nav="admin" ${cur.type === "admin" && cur.tab !== "users" && cur.tab !== "logs" ? 'aria-current="page"' : ""}>
                 ${ICONS.admin}<span>Dashboard &amp; GDrive</span>
               </button>
             </li>
             <li>
               <button class="nav-item" data-nav="users" ${(cur.type === "users" || (cur.type === "admin" && cur.tab === "users")) ? 'aria-current="page"' : ""}>
                 ${ICONS.users}<span>Kelola Pengguna</span>
+              </button>
+            </li>
+            <li>
+              <button class="nav-item" data-nav="logs" ${(cur.type === "admin" && cur.tab === "logs") ? 'aria-current="page"' : ""}>
+                ${ICONS.logs}<span>Debug Log</span>
               </button>
             </li>
           </ul>
@@ -1860,6 +1938,7 @@
             else if (nav === "library") navigate({ type: "library", libraryId: btn.dataset.id });
             else if (nav === "admin") navigate({ type: "admin", tab: "libraries" });
             else if (nav === "users") navigate({ type: "admin", tab: "users" });
+            else if (nav === "logs") navigate({ type: "admin", tab: "logs" });
           };
         });
       }
@@ -2643,6 +2722,7 @@
           <button type="button" class="season-tab" role="tab" data-adm-tab="gdrive" aria-selected="${initialTab === "gdrive"}">Google Drive Native</button>
           <button type="button" class="season-tab" role="tab" data-adm-tab="users" aria-selected="${initialTab === "users"}">Kelola Pengguna</button>
           <button type="button" class="season-tab" role="tab" data-adm-tab="tmdb" aria-selected="${initialTab === "tmdb"}">TMDB &amp; .nfo</button>
+          <button type="button" class="season-tab" role="tab" data-adm-tab="logs" aria-selected="${initialTab === "logs"}">Debug Log</button>
         </div>
 
         <div class="admin-grid">
@@ -2789,6 +2869,30 @@
               <div id="adm-tmdb-msg" class="status-text"></div>
             </form>
           </section>
+
+          <section class="panel-card" id="adm-pane-logs" ${initialTab !== "logs" ? "hidden" : ""}>
+            <div class="row" style="justify-content:space-between; flex-wrap:wrap; gap:.5rem;">
+              <h2>Debug Log (Server STB + Browser Player)</h2>
+              <span id="adm-logs-badge" class="pill accent">Memuat...</span>
+            </div>
+            <p style="margin:0; font-size:.84rem; color:var(--ink-secondary);">
+              Merekam aktivitas proxy IPTV, status HTTP upstream, error <code>hls.js</code>, event <code>&lt;video&gt;</code>, dan error JavaScript browser Android secara real-time. Klik <strong>Salin Log</strong> lalu tempelkan ke chat untuk dianalisis.
+            </p>
+            <div class="row" style="flex-wrap:wrap; gap:.5rem; align-items:center;">
+              <select id="adm-logs-filter" class="select" style="width:auto; min-width:165px;" aria-label="Filter Sumber Log">
+                <option value="all">Semua Sumber</option>
+                <option value="iptv">IPTV Proxy (Server)</option>
+                <option value="browser">Browser Player</option>
+                <option value="server">Server Umum</option>
+                <option value="error">Error &amp; Warning Saja</option>
+              </select>
+              <button type="button" id="adm-logs-refresh" class="btn btn-secondary btn-sm">↻ Refresh Log</button>
+              <button type="button" id="adm-logs-copy" class="btn btn-primary btn-sm">📋 Salin Semua Log</button>
+              <button type="button" id="adm-logs-clear" class="btn btn-danger btn-sm">Bersihkan</button>
+            </div>
+            <div id="adm-logs-msg" class="status-text"></div>
+            <textarea id="adm-logs-box" class="textarea" readonly spellcheck="false" style="min-height:360px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.76rem; line-height:1.45; white-space:pre; overflow-x:auto; background:#090b0f; color:#dce6f2;"></textarea>
+          </section>
         </div>
       `;
 
@@ -2800,10 +2904,13 @@
         stage.querySelectorAll("[data-adm-tab]").forEach((b) => {
           b.setAttribute("aria-selected", String(b.dataset.admTab === tab));
         });
-        ["libraries", "gdrive", "users", "tmdb"].forEach((t) => {
+        ["libraries", "gdrive", "users", "tmdb", "logs"].forEach((t) => {
           const pane = $(`adm-pane-${t}`);
           if (pane) pane.hidden = t !== tab;
         });
+        if (tab === "logs" && typeof loadDebugLogs === "function") {
+          loadDebugLogs();
+        }
       };
 
       stage.querySelectorAll("[data-adm-tab]").forEach((btn) => {
@@ -3193,10 +3300,95 @@
         }
       };
 
+      async function loadDebugLogs() {
+        const box = $("adm-logs-box");
+        const badge = $("adm-logs-badge");
+        const msgEl = $("adm-logs-msg");
+        const filter = $("adm-logs-filter")?.value || "all";
+        if (!box) return;
+
+        badge.textContent = "Memuat...";
+        try {
+          const params = new URLSearchParams({ limit: "250" });
+          if (filter === "iptv" || filter === "browser" || filter === "server") {
+            params.set("source", filter);
+          }
+          const data = await api(`/Admin/DebugLogs?${params.toString()}`);
+          let entries = Array.isArray(data.entries) ? data.entries.slice() : [];
+
+          // Merge any local browser logs not yet sent (e.g. from before login or offline errors)
+          if (filter === "all" || filter === "browser" || filter === "error") {
+            const seenKeys = new Set(entries.map((e) => `${e.source}|${e.message}`));
+            for (const le of getLocalDebugLogs()) {
+              const key = `browser|[${state.user?.username || ""}] ${le.message}`;
+              if (!seenKeys.has(key) && !seenKeys.has(`browser|${le.message}`)) {
+                entries.push(le);
+              }
+            }
+          }
+
+          if (filter === "error") {
+            entries = entries.filter((e) => e.level === "ERROR" || e.level === "WARN");
+          }
+
+          entries.sort((a, b) => String(a.timestamp || "").localeCompare(String(b.timestamp || "")));
+
+          const testVid = document.createElement("video");
+          const envHeader = [
+            `=== JellyRust Debug Log ===`,
+            `Server : ${data.server_name || "STB"} v${data.version || "?"} (uptime ${data.uptime_secs || 0}s)`,
+            `Page   : ${location.href}`,
+            `UA     : ${navigator.userAgent}`,
+            `HLS.js : loaded=${Boolean(window.Hls)} supported=${Boolean(window.Hls && window.Hls.isSupported && window.Hls.isSupported())}`,
+            `Native : mpegurl="${testVid.canPlayType("application/vnd.apple.mpegurl")}" x-mpegurl="${testVid.canPlayType("application/x-mpegurl")}"`,
+            `Filter : ${filter} (${entries.length} baris)`,
+            `===========================`,
+          ].join("\n");
+
+          const lines = entries.map((e) => {
+            const ts = String(e.timestamp || "").replace("T", " ").replace("Z", "");
+            return `[${ts}] [${String(e.level || "INFO").padEnd(5)}] [${String(e.source || "srv").toUpperCase()}] ${e.message}`;
+          });
+
+          box.value = lines.length ? `${envHeader}\n${lines.join("\n")}` : `${envHeader}\n(Belum ada log tercatat. Coba putar channel Live TV lalu tekan Refresh Log.)`;
+          box.scrollTop = box.scrollHeight;
+          badge.textContent = `${entries.length} baris`;
+          badge.className = entries.some((e) => e.level === "ERROR") ? "pill" : "pill ok";
+          msgEl.textContent = `Terakhir diperbarui: ${new Date().toLocaleTimeString("id-ID")}`;
+        } catch (err) {
+          badge.textContent = "Error";
+          msgEl.textContent = `Gagal memuat log server: ${err.message}`;
+          const localLines = getLocalDebugLogs().map((e) => `[${e.timestamp}] [${e.level}] [BROWSER] ${e.message}`);
+          box.value = `Gagal memuat log server (${err.message}).\nLog lokal browser:\n${localLines.join("\n")}`;
+        }
+      }
+
+      $("adm-logs-filter").onchange = () => loadDebugLogs();
+      $("adm-logs-refresh").onclick = () => loadDebugLogs();
+      $("adm-logs-copy").onclick = async () => {
+        const text = $("adm-logs-box").value || "";
+        const ok = await copyTextSafe(text);
+        if (ok) {
+          $("adm-logs-msg").textContent = "Log berhasil disalin! Silakan tempel (paste) di chat.";
+          showToast("Debug log disalin ke clipboard");
+        } else {
+          $("adm-logs-box").focus();
+          $("adm-logs-box").select();
+          $("adm-logs-msg").textContent = "Teks sudah diblok — tekan lama lalu pilih Salin (Copy).";
+        }
+      };
+      $("adm-logs-clear").onclick = async () => {
+        clearLocalDebugLogs();
+        try { await api("/Admin/DebugLogs", { method: "DELETE" }); } catch {}
+        await loadDebugLogs();
+        showToast("Debug log dibersihkan");
+      };
+
       loadGd(false);
       loadTmdb();
       loadUsers();
       loadScheduler();
+      if (initialTab === "logs") loadDebugLogs();
       paintLibs();
     }
 
@@ -3558,6 +3750,7 @@
 
     function showIptvPlayerError(channel, detail) {
       if (state.currentIptv?.id !== channel.id) return;
+      logClientDebug("ERROR", `IPTV final error (${channel.name}): ${detail}`);
       $("player-error-title").textContent = `Gagal memutar siaran ${channel.name} di browser.`;
       $("player-error-desc").textContent =
         `${detail ? detail + " · " : ""}Channel IPTV publik kadang sedang offline, geo-blocked, atau memakai format stream yang hanya didukung aplikasi native JellyRust Android/macOS atau VLC.`;
@@ -3566,21 +3759,35 @@
       $("player-tech").textContent = "Live TV · Gagal memuat";
     }
 
-    async function tryPlayVideoMobileSafe() {
+    async function tryPlayVideoMobileSafe(tag = "") {
       try {
         await videoEl.play();
+        logClientDebug("INFO", `video.play() OK ${tag}`.trim());
       } catch (err) {
+        logClientDebug("WARN", `video.play() gagal ${tag}: ${err?.name || "Error"} - ${err?.message || err}`);
         if (err && err.name === "NotAllowedError" && !videoEl.muted) {
           videoEl.muted = true;
           try {
             await videoEl.play();
+            logClientDebug("INFO", `video.play() muted OK ${tag}`.trim());
             showToast("Live TV dimulai (bisu) — ketuk ikon speaker di player untuk menyalakan suara");
-          } catch {}
+          } catch (err2) {
+            logClientDebug("ERROR", `video.play() muted juga gagal ${tag}: ${err2?.name || "Error"} - ${err2?.message || err2}`);
+          }
         }
       }
     }
 
+    let iptvStageWatchdog = null;
+    function clearIptvWatchdog() {
+      if (iptvStageWatchdog) {
+        clearTimeout(iptvStageWatchdog);
+        iptvStageWatchdog = null;
+      }
+    }
+
     async function startIptvPlayback(channel) {
+      clearIptvWatchdog();
       if (state.hls) {
         try { state.hls.destroy(); } catch {}
         state.hls = null;
@@ -3619,8 +3826,14 @@
 
       const proxiedUrl = `/Iptv/Channels/${encodeURIComponent(channel.id)}/stream.m3u8?token=${encodeURIComponent(state.token)}`;
       const directUrl = channel.stream_url;
-      const isNativeHls = videoEl.canPlayType("application/vnd.apple.mpegurl") !== "";
+      const canPlayMpegUrl = videoEl.canPlayType("application/vnd.apple.mpegurl");
+      const isNativeHls = canPlayMpegUrl !== "";
       const hasHlsJs = Boolean(window.Hls && window.Hls.isSupported());
+
+      logClientDebug(
+        "INFO",
+        `Start IPTV '${channel.name}' (id=${channel.id}) url=${directUrl} | HlsJs=${hasHlsJs} (loaded=${Boolean(window.Hls)}) NativeHLS="${canPlayMpegUrl}" UA=${navigator.userAgent.slice(0, 120)}`
+      );
 
       const stages = [];
       if (hasHlsJs) {
@@ -3639,6 +3852,7 @@
       const diagNotes = [];
 
       const runNextStage = (reason) => {
+        clearIptvWatchdog();
         if (state.currentIptv?.id !== channel.id) return;
         if (reason) diagNotes.push(reason);
         if (state.hls) {
@@ -3652,7 +3866,22 @@
         }
 
         const stage = stages[stageIndex++];
+        const thisStageToken = stageIndex;
         $("player-tech").textContent = `Live TV · ${stage.label}`;
+        logClientDebug("INFO", `Stage ${thisStageToken}/${stages.length}: ${stage.label}`);
+
+        const armWatchdog = () => {
+          clearIptvWatchdog();
+          iptvStageWatchdog = setTimeout(() => {
+            if (state.currentIptv?.id !== channel.id || stageIndex !== thisStageToken) return;
+            logClientDebug(
+              "WARN",
+              `Timeout 12s di ${stage.label} (readyState=${videoEl.readyState}, networkState=${videoEl.networkState}, paused=${videoEl.paused})`
+            );
+            runNextStage(`${stage.label}: timeout 12s`);
+          }, 12000);
+        };
+        armWatchdog();
 
         if (stage.mode === "hlsjs") {
           let mediaRecoveries = 0;
@@ -3662,25 +3891,41 @@
             enableWorker: false,
             backBufferLength: 30,
             maxBufferLength: 20,
-            manifestLoadingTimeOut: 15000,
-            levelLoadingTimeOut: 15000,
-            fragLoadingTimeOut: 15000,
+            manifestLoadingTimeOut: 12000,
+            levelLoadingTimeOut: 12000,
+            fragLoadingTimeOut: 12000,
           });
           state.hls = hls;
 
           hls.on(window.Hls.Events.MEDIA_ATTACHED, () => {
             if (state.currentIptv?.id !== channel.id || state.hls !== hls) return;
+            logClientDebug("INFO", `${stage.label}: MEDIA_ATTACHED -> loadSource`);
             hls.loadSource(stage.url);
           });
 
-          hls.on(window.Hls.Events.MANIFEST_PARSED, () => {
+          hls.on(window.Hls.Events.MANIFEST_PARSED, (_ev, data) => {
             if (state.currentIptv?.id !== channel.id || state.hls !== hls) return;
+            const lvls = Array.isArray(data?.levels) ? data.levels.length : 0;
+            logClientDebug("INFO", `${stage.label}: MANIFEST_PARSED (levels=${lvls})`);
             $("player-tech").textContent = `Live TV · ${stage.label} · Aktif`;
-            tryPlayVideoMobileSafe();
+            tryPlayVideoMobileSafe(stage.label);
           });
+
+          const onHlsPlaying = () => {
+            if (state.currentIptv?.id === channel.id && state.hls === hls) {
+              clearIptvWatchdog();
+              logClientDebug("INFO", `${stage.label}: video PLAYING (${videoEl.videoWidth}x${videoEl.videoHeight})`);
+            }
+          };
+          videoEl.addEventListener("playing", onHlsPlaying, { once: true });
 
           hls.on(window.Hls.Events.ERROR, (_ev, data) => {
             if (state.currentIptv?.id !== channel.id || state.hls !== hls) return;
+            const code = data.response?.code ? `HTTP ${data.response.code}` : data.details || data.type;
+            logClientDebug(
+              data.fatal ? "ERROR" : "WARN",
+              `${stage.label}: HLS ${data.fatal ? "FATAL" : "warn"} type=${data.type} details=${data.details} code=${data.response?.code || "-"}`
+            );
             if (!data.fatal) return;
 
             if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
@@ -3693,7 +3938,7 @@
               hls.startLoad();
               return;
             }
-            const code = data.response?.code ? `HTTP ${data.response.code}` : data.details || data.type;
+            videoEl.removeEventListener("playing", onHlsPlaying);
             runNextStage(`${stage.label}: ${code}`);
           });
 
@@ -3703,23 +3948,26 @@
           videoEl.removeAttribute("src");
           videoEl.load();
           setTimeout(() => {
-            if (state.currentIptv?.id !== channel.id) return;
+            if (state.currentIptv?.id !== channel.id || stageIndex !== thisStageToken) return;
             const onNativeErr = () => {
               videoEl.removeEventListener("playing", onNativePlaying);
-              const errCode = videoEl.error ? `code ${videoEl.error.code}` : "err";
+              const errCode = videoEl.error ? `code=${videoEl.error.code} ${videoEl.error.message || ""}`.trim() : "err";
+              logClientDebug("ERROR", `${stage.label}: video error (${errCode})`);
               runNextStage(`${stage.label}: ${errCode}`);
             };
             const onNativePlaying = () => {
               videoEl.removeEventListener("error", onNativeErr);
+              clearIptvWatchdog();
               if (state.currentIptv?.id === channel.id) {
                 $("player-tech").textContent = `Live TV · ${stage.label} · Aktif`;
+                logClientDebug("INFO", `${stage.label}: native PLAYING (${videoEl.videoWidth}x${videoEl.videoHeight})`);
               }
             };
             videoEl.addEventListener("error", onNativeErr, { once: true });
             videoEl.addEventListener("playing", onNativePlaying, { once: true });
             videoEl.src = stage.url;
             videoEl.load();
-            tryPlayVideoMobileSafe();
+            tryPlayVideoMobileSafe(stage.label);
           }, 60);
         }
       };
@@ -3728,6 +3976,7 @@
     }
 
     async function closePlayer() {
+      clearIptvWatchdog();
       clearInterval(state.progressTimer);
       if (state.hls) {
         try { state.hls.destroy(); } catch {}

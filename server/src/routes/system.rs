@@ -1,13 +1,19 @@
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::{header, HeaderMap},
     response::{Html, IntoResponse, Response},
     Json,
 };
 use jellyrust_core::PublicSystemInfo;
+use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::state::AppState;
+use crate::{
+    auth::AuthUser,
+    debug_log,
+    error::{AppError, AppResult},
+    state::AppState,
+};
 
 const LANDING_HTML: &str = include_str!("landing.html");
 const WEB_PLAYER_HTML: &str = include_str!("web_player.html");
@@ -90,4 +96,66 @@ pub async fn public_info(State(state): State<AppState>) -> Json<PublicSystemInfo
         ffmpeg_available: state.ffmpeg_available,
         ffprobe_available: state.ffprobe_available,
     })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DebugLogsQuery {
+    pub limit: Option<usize>,
+    pub source: Option<String>,
+    pub level: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ClientDebugLogBody {
+    pub level: Option<String>,
+    pub source: Option<String>,
+    pub message: String,
+}
+
+pub async fn get_debug_logs(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Query(query): Query<DebugLogsQuery>,
+) -> AppResult<Json<Value>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    let entries = debug_log::recent(
+        query.limit.unwrap_or(200),
+        query.source.as_deref(),
+        query.level.as_deref(),
+    );
+    Ok(Json(json!({
+        "entries": entries,
+        "count": entries.len(),
+        "server_name": state.config.server_name,
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptime_secs": debug_log::uptime_secs(),
+    })))
+}
+
+pub async fn post_client_debug_log(
+    auth: AuthUser,
+    Json(body): Json<ClientDebugLogBody>,
+) -> AppResult<Json<Value>> {
+    let msg = body.message.trim();
+    if !msg.is_empty() {
+        let src = body
+            .source
+            .as_deref()
+            .filter(|s| matches!(*s, "browser" | "android" | "macos"))
+            .unwrap_or("browser");
+        let lvl = body.level.as_deref().unwrap_or("INFO");
+        debug_log::push(src, lvl, format!("[{}] {msg}", auth.username));
+    }
+    Ok(Json(json!({ "ok": true })))
+}
+
+pub async fn clear_debug_logs(auth: AuthUser) -> AppResult<Json<Value>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    debug_log::clear();
+    debug_log::push("server", "INFO", "Debug log dibersihkan oleh admin.");
+    Ok(Json(json!({ "ok": true })))
 }

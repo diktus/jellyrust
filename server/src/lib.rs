@@ -1,6 +1,7 @@
 pub mod auth;
 pub mod config;
 pub mod db;
+pub mod debug_log;
 pub mod error;
 pub mod gdrive;
 pub mod iptv;

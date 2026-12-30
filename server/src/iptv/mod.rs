@@ -513,12 +513,15 @@ pub async fn check_and_scan_iptv_library(
 
     tx.commit().await?;
 
-    tracing::info!(
-        library_id = %library_id,
-        total_channels = parsed.len(),
-        added = added_items,
-        updated = updated_items,
-        "IPTV playlist synchronized"
+    let with_ref = parsed.iter().filter(|c| c.http_referrer.is_some()).count();
+    let with_ua = parsed.iter().filter(|c| c.http_user_agent.is_some()).count();
+    crate::debug_log::push(
+        "iptv",
+        "INFO",
+        format!(
+            "Scan M3U selesai: {} channel ({added_items} baru, {updated_items} update, {with_ref} pakai Referer, {with_ua} pakai User-Agent)",
+            parsed.len()
+        ),
     );
 
     Ok((

@@ -46,6 +46,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Starting JellyRust Media Server (Armbian 1GB RAM Direct-Play optimized)"
         );
 
+        jellyrust_server::debug_log::push(
+            "server",
+            "INFO",
+            format!(
+                "Server JellyRust v{} aktif di {bind_addr} (transcoding={}, auto_scan={} tiap {}s)",
+                env!("CARGO_PKG_VERSION"),
+                state.config.transcoding_enabled,
+                sched_status.enabled,
+                sched_status.interval_secs
+            ),
+        );
+
         let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
         let pool_for_shutdown = state.pool.clone();
 

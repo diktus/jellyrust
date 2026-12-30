@@ -101,6 +101,15 @@ pub fn build_router(state: AppState) -> Router {
             "/System/Scheduler/CheckNow",
             post(libraries::trigger_scheduler_check),
         )
+        // Admin Debug Logs (in-memory STB ring buffer + browser telemetry)
+        .route(
+            "/Admin/DebugLogs",
+            get(system::get_debug_logs).delete(system::clear_debug_logs),
+        )
+        .route(
+            "/Admin/DebugLogs/Client",
+            post(system::post_client_debug_log),
+        )
         // Media Items & Resume
         .route("/Items", get(items::list_items))
         .route("/Items/Resume", get(items::list_resume_items))
