@@ -149,6 +149,7 @@ actor JellyRustClient {
         category: String? = nil,
         country: String? = nil,
         search: String? = nil,
+        hideOffline: Bool = false,
         limit: Int = 120,
         offset: Int = 0
     ) async throws -> IptvChannelsResponse {
@@ -163,6 +164,9 @@ actor JellyRustClient {
         if let search, !search.trimmingCharacters(in: .whitespaces).isEmpty {
             query.append(.init(name: "search", value: search.trimmingCharacters(in: .whitespaces)))
         }
+        if hideOffline {
+            query.append(.init(name: "hide_offline", value: "true"))
+        }
         comps?.queryItems = query
         guard let url = comps?.url else { throw JellyRustAPIError.invalidURL }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -172,6 +176,37 @@ actor JellyRustClient {
             req.setValue(token, forHTTPHeaderField: "X-Emby-Token")
         }
         return try await send(req)
+    }
+
+    func checkIptvStatus(
+        libraryId: String? = nil,
+        country: String? = nil,
+        category: String? = nil,
+        search: String? = nil,
+        limit: Int = 200
+    ) async throws -> IptvHealthCheckResponse {
+        let payload = try JSONEncoder().encode(
+            IptvHealthCheckRequest(
+                libraryId: libraryId,
+                country: country,
+                category: category,
+                search: search,
+                limit: limit
+            )
+        )
+        var req = try makeRequest(path: "/Iptv/CheckStatus", method: "POST", body: payload)
+        req.timeoutInterval = 180
+        return try await send(req)
+    }
+
+    func reportIptvStatus(channelId: String, online: Bool) async {
+        let body = try? JSONEncoder().encode(
+            IptvStatusReportRequest(status: online ? "online" : "offline")
+        )
+        guard let req = try? makeRequest(path: "/Iptv/Channels/\(channelId)/Status", method: "POST", body: body) else {
+            return
+        }
+        _ = try? await session.data(for: req)
     }
 
     func refreshItemArtwork(itemId: String) async throws -> ArtworkRefreshResult {

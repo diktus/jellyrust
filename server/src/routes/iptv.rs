@@ -9,9 +9,12 @@ use axum::{
 };
 use chrono::{DateTime, Utc};
 use futures_util::{stream, StreamExt, TryStreamExt};
-use jellyrust_core::{IptvCategoryDto, IptvChannelDto, IptvChannelsResponse};
+use jellyrust_core::{
+    IptvCategoryDto, IptvChannelDto, IptvChannelsResponse, IptvHealthCheckResponse,
+};
 use reqwest::{Client, Url};
 use serde::Deserialize;
+use serde_json::{json, Value};
 use sqlx::{FromRow, QueryBuilder, Sqlite};
 use tokio::sync::Semaphore;
 
@@ -25,6 +28,7 @@ use crate::{
 pub struct IptvCategoriesQuery {
     pub library_id: Option<String>,
     pub country: Option<String>,
+    pub hide_offline: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -33,6 +37,7 @@ pub struct IptvChannelsQuery {
     pub category: Option<String>,
     pub country: Option<String>,
     pub search: Option<String>,
+    pub hide_offline: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -41,6 +46,20 @@ pub struct IptvChannelsQuery {
 pub struct IptvProxyQuery {
     pub url: String,
     pub ch: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IptvStatusReportBody {
+    pub status: String,
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct IptvHealthCheckRequest {
+    pub library_id: Option<String>,
+    pub country: Option<String>,
+    pub category: Option<String>,
+    pub search: Option<String>,
+    pub limit: Option<i64>,
 }
 
 #[derive(Debug, FromRow)]
@@ -54,6 +73,8 @@ struct ChannelRow {
     tvg_id: Option<String>,
     country: Option<String>,
     language: Option<String>,
+    status: Option<String>,
+    last_checked_at: Option<String>,
     updated_at: String,
 }
 
@@ -62,6 +83,11 @@ impl From<ChannelRow> for IptvChannelDto {
         let updated_at = DateTime::parse_from_rfc3339(&r.updated_at)
             .map(|d| d.with_timezone(&Utc))
             .unwrap_or_else(|_| Utc::now());
+        let last_checked_at = r
+            .last_checked_at
+            .as_deref()
+            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+            .map(|d| d.with_timezone(&Utc));
         Self {
             id: r.id,
             library_id: r.library_id,
@@ -72,6 +98,8 @@ impl From<ChannelRow> for IptvChannelDto {
             tvg_id: r.tvg_id,
             country: r.country,
             language: r.language,
+            status: r.status,
+            last_checked_at,
             updated_at,
         }
     }
@@ -81,6 +109,7 @@ async fn fetch_categories(
     state: &AppState,
     library_id: Option<&str>,
     country: Option<&str>,
+    hide_offline: bool,
 ) -> AppResult<Vec<IptvCategoryDto>> {
     let mut qb: QueryBuilder<Sqlite> =
         QueryBuilder::new("SELECT category, COUNT(*) AS cnt FROM iptv_channels WHERE 1=1");
@@ -90,6 +119,9 @@ async fn fetch_categories(
     if let Some(c) = country.filter(|s| !s.trim().is_empty()) {
         qb.push(" AND UPPER(country) = ")
             .push_bind(c.trim().to_uppercase());
+    }
+    if hide_offline {
+        qb.push(" AND COALESCE(status, '') != 'offline'");
     }
     qb.push(" GROUP BY category ORDER BY category COLLATE NOCASE ASC");
 
@@ -110,7 +142,7 @@ async fn fetch_countries(
     if let Some(lib_id) = library_id.filter(|s| !s.trim().is_empty()) {
         qb.push(" AND library_id = ").push_bind(lib_id.trim());
     }
-    qb.push(" GROUP BY country ORDER BY cnt DESC, country ASC LIMIT 80");
+    qb.push(" GROUP BY country ORDER BY CASE WHEN UPPER(country) = 'ID' THEN 0 ELSE 1 END, cnt DESC, country ASC LIMIT 80");
 
     let rows: Vec<(String, i64)> = qb.build_query_as().fetch_all(&state.pool).await?;
     Ok(rows
@@ -124,7 +156,13 @@ pub async fn list_categories(
     _auth: AuthUser,
     Query(query): Query<IptvCategoriesQuery>,
 ) -> AppResult<Json<Vec<IptvCategoryDto>>> {
-    let cats = fetch_categories(&state, query.library_id.as_deref(), query.country.as_deref()).await?;
+    let cats = fetch_categories(
+        &state,
+        query.library_id.as_deref(),
+        query.country.as_deref(),
+        query.hide_offline.unwrap_or(false),
+    )
+    .await?;
     Ok(Json(cats))
 }
 
@@ -135,6 +173,7 @@ pub async fn list_channels(
 ) -> AppResult<Json<IptvChannelsResponse>> {
     let limit = query.limit.unwrap_or(120).clamp(1, 500);
     let offset = query.offset.unwrap_or(0).max(0);
+    let hide_offline = query.hide_offline.unwrap_or(false);
 
     let lib_filter = query
         .library_id
@@ -171,6 +210,9 @@ pub async fn list_channels(
     if let Some(ref c) = country_filter {
         count_qb.push(" AND UPPER(country) = ").push_bind(c);
     }
+    if hide_offline {
+        count_qb.push(" AND COALESCE(status, '') != 'offline'");
+    }
     if let Some(ref pat) = search_pattern {
         count_qb
             .push(" AND (name LIKE ")
@@ -183,9 +225,9 @@ pub async fn list_channels(
     }
     let (total_count,): (i64,) = count_qb.build_query_as().fetch_one(&state.pool).await?;
 
-    // Fetch paginated channels (prefer Indonesia channels first when no filter/search is active)
+    // Fetch paginated channels (prefer Indonesia first, then online > unknown > offline)
     let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
-        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, updated_at FROM iptv_channels WHERE 1=1",
+        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, status, last_checked_at, updated_at FROM iptv_channels WHERE 1=1",
     );
     if let Some(lib_id) = lib_filter {
         qb.push(" AND library_id = ").push_bind(lib_id);
@@ -196,6 +238,9 @@ pub async fn list_channels(
     if let Some(ref c) = country_filter {
         qb.push(" AND UPPER(country) = ").push_bind(c);
     }
+    if hide_offline {
+        qb.push(" AND COALESCE(status, '') != 'offline'");
+    }
     if let Some(ref pat) = search_pattern {
         qb.push(" AND (name LIKE ")
             .push_bind(pat)
@@ -205,15 +250,19 @@ pub async fn list_channels(
             .push_bind(pat)
             .push(")");
     }
-    qb.push(" ORDER BY CASE WHEN UPPER(COALESCE(country, '')) = 'ID' THEN 0 ELSE 1 END, name COLLATE NOCASE ASC LIMIT ")
-        .push_bind(limit)
-        .push(" OFFSET ")
-        .push_bind(offset);
+    qb.push(
+        " ORDER BY CASE WHEN UPPER(COALESCE(country, '')) = 'ID' THEN 0 ELSE 1 END, \
+         CASE COALESCE(status, '') WHEN 'online' THEN 0 WHEN 'offline' THEN 2 ELSE 1 END, \
+         name COLLATE NOCASE ASC LIMIT ",
+    )
+    .push_bind(limit)
+    .push(" OFFSET ")
+    .push_bind(offset);
 
     let rows: Vec<ChannelRow> = qb.build_query_as().fetch_all(&state.pool).await?;
     let channels: Vec<IptvChannelDto> = rows.into_iter().map(Into::into).collect();
 
-    let categories = fetch_categories(&state, lib_filter, country_filter.as_deref()).await?;
+    let categories = fetch_categories(&state, lib_filter, country_filter.as_deref(), hide_offline).await?;
     let countries = fetch_countries(&state, lib_filter).await?;
 
     Ok(Json(IptvChannelsResponse {
@@ -230,7 +279,7 @@ pub async fn get_channel(
     Path(id): Path<String>,
 ) -> AppResult<Json<IptvChannelDto>> {
     let row = sqlx::query_as::<_, ChannelRow>(
-        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, updated_at FROM iptv_channels WHERE id = ?",
+        "SELECT id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, status, last_checked_at, updated_at FROM iptv_channels WHERE id = ?",
     )
     .bind(&id)
     .fetch_optional(&state.pool)
@@ -554,6 +603,202 @@ async fn proxy_http_stream(
     Ok(builder.body(body).unwrap())
 }
 
+async fn mark_channel_status(pool: &sqlx::SqlitePool, channel_id: &str, status: &str) {
+    let now = Utc::now().to_rfc3339();
+    let _ = sqlx::query(
+        "UPDATE iptv_channels SET status = ?, last_checked_at = ? WHERE id = ?",
+    )
+    .bind(status)
+    .bind(&now)
+    .bind(channel_id)
+    .execute(pool)
+    .await;
+}
+
+fn iptv_probe_client() -> &'static Client {
+    static PROBE: OnceLock<Client> = OnceLock::new();
+    PROBE.get_or_init(|| {
+        Client::builder()
+            .user_agent("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(6))
+            .danger_accept_invalid_certs(true)
+            .redirect(reqwest::redirect::Policy::limited(6))
+            .pool_max_idle_per_host(4)
+            .build()
+            .expect("failed to build IPTV probe HTTP client")
+    })
+}
+
+async fn probe_single_channel(
+    stream_url: &str,
+    http_referrer: Option<&str>,
+    http_user_agent: Option<&str>,
+) -> bool {
+    let Ok(parsed) = validate_public_stream_url(stream_url) else {
+        return false;
+    };
+    let mut req = iptv_probe_client()
+        .get(parsed)
+        .header(header::ACCEPT, "*/*")
+        .header(header::RANGE, "bytes=0-1023");
+
+    if let Some(ua) = http_user_agent.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header(header::USER_AGENT, ua);
+    }
+    if let Some(ref_val) = http_referrer.map(str::trim).filter(|s| !s.is_empty()) {
+        req = req.header(header::REFERER, ref_val);
+        if let Ok(ref_url) = Url::parse(ref_val) {
+            let origin = ref_url.origin().ascii_serialization();
+            if origin != "null" {
+                req = req.header(header::ORIGIN, origin);
+            }
+        }
+    }
+
+    match req.send().await {
+        Ok(resp) => {
+            let st = resp.status();
+            st.is_success() || st == StatusCode::PARTIAL_CONTENT
+        }
+        Err(_) => false,
+    }
+}
+
+/// Authenticated clients (WebUI, Android ExoPlayer, macOS libmpv) report live playback health
+/// so online/offline badges stay accurate across all devices automatically.
+pub async fn report_channel_status(
+    State(state): State<AppState>,
+    _auth: AuthUser,
+    Path(id): Path<String>,
+    Json(body): Json<IptvStatusReportBody>,
+) -> AppResult<Json<Value>> {
+    let norm = match body.status.trim().to_ascii_lowercase().as_str() {
+        "online" | "ok" | "live" => "online",
+        "offline" | "dead" | "error" => "offline",
+        _ => return Err(AppError::BadRequest("Status harus 'online' atau 'offline'".into())),
+    };
+    mark_channel_status(&state.pool, &id, norm).await;
+    Ok(Json(json!({ "id": id, "status": norm })))
+}
+
+/// Admin-triggered lightweight batch health check (up to 250 channels matching current filters,
+/// bounded concurrency 12, 4s connect / 6s total timeout — safe for 1 GB RAM STB).
+pub async fn check_channels_status(
+    State(state): State<AppState>,
+    auth: AuthUser,
+    Json(req): Json<IptvHealthCheckRequest>,
+) -> AppResult<Json<IptvHealthCheckResponse>> {
+    if !auth.is_admin {
+        return Err(AppError::Forbidden("Admin privileges required".into()));
+    }
+    let limit = req.limit.unwrap_or(200).clamp(1, 250);
+
+    let lib_filter = req.library_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let cat_filter = req
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all") && !s.eq_ignore_ascii_case("semua"));
+    let country_filter = req
+        .country
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("all") && !s.eq_ignore_ascii_case("semua"))
+        .map(|s| s.to_uppercase());
+    let search_pattern = req
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{s}%"));
+
+    let mut qb: QueryBuilder<Sqlite> = QueryBuilder::new(
+        "SELECT id, stream_url, http_referrer, http_user_agent FROM iptv_channels WHERE 1=1",
+    );
+    if let Some(lib_id) = lib_filter {
+        qb.push(" AND library_id = ").push_bind(lib_id);
+    }
+    if let Some(cat) = cat_filter {
+        qb.push(" AND LOWER(category) = ").push_bind(cat.to_lowercase());
+    }
+    if let Some(ref c) = country_filter {
+        qb.push(" AND UPPER(country) = ").push_bind(c);
+    }
+    if let Some(ref pat) = search_pattern {
+        qb.push(" AND (name LIKE ")
+            .push_bind(pat)
+            .push(" OR category LIKE ")
+            .push_bind(pat)
+            .push(" OR COALESCE(country, '') LIKE ")
+            .push_bind(pat)
+            .push(")");
+    }
+    qb.push(
+        " ORDER BY CASE WHEN UPPER(COALESCE(country, '')) = 'ID' THEN 0 ELSE 1 END, \
+         CASE WHEN last_checked_at IS NULL THEN 0 ELSE 1 END, \
+         COALESCE(last_checked_at, '') ASC LIMIT ",
+    )
+    .push_bind(limit);
+
+    let targets: Vec<(String, String, Option<String>, Option<String>)> =
+        qb.build_query_as().fetch_all(&state.pool).await?;
+
+    let total = targets.len();
+    crate::debug_log::push(
+        "iptv",
+        "INFO",
+        format!(
+            "Mulai cek status {total} channel IPTV (country={}, category={})",
+            country_filter.as_deref().unwrap_or("ALL"),
+            cat_filter.unwrap_or("ALL")
+        ),
+    );
+
+    let results: Vec<(String, bool)> = stream::iter(targets)
+        .map(|(id, url, ref_h, ua_h)| async move {
+            let ok = probe_single_channel(&url, ref_h.as_deref(), ua_h.as_deref()).await;
+            (id, ok)
+        })
+        .buffer_unordered(12)
+        .collect()
+        .await;
+
+    let now = Utc::now().to_rfc3339();
+    let mut online = 0usize;
+    let mut offline = 0usize;
+
+    let mut tx = state.pool.begin().await?;
+    for (id, ok) in &results {
+        let st = if *ok {
+            online += 1;
+            "online"
+        } else {
+            offline += 1;
+            "offline"
+        };
+        sqlx::query("UPDATE iptv_channels SET status = ?, last_checked_at = ? WHERE id = ?")
+            .bind(st)
+            .bind(&now)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+
+    crate::debug_log::push(
+        "iptv",
+        "INFO",
+        format!("Cek status IPTV selesai: {total} dicek ({online} online, {offline} offline)"),
+    );
+
+    Ok(Json(IptvHealthCheckResponse {
+        checked: total,
+        online,
+        offline,
+    }))
+}
+
 /// Authenticated HLS/live stream proxy for WebUI browsers (avoids CORS blocks on public IPTV streams).
 pub async fn proxy_channel_stream(
     State(state): State<AppState>,
@@ -588,7 +833,7 @@ pub async fn proxy_channel_stream(
         ),
     );
 
-    proxy_http_stream(
+    let res = proxy_http_stream(
         &stream_url,
         &auth.raw_token,
         &headers,
@@ -596,7 +841,14 @@ pub async fn proxy_channel_stream(
         http_referrer.as_deref(),
         http_user_agent.as_deref(),
     )
-    .await
+    .await;
+
+    match &res {
+        Ok(_) => mark_channel_status(&state.pool, &id, "online").await,
+        Err(_) => mark_channel_status(&state.pool, &id, "offline").await,
+    }
+
+    res
 }
 
 pub async fn proxy_url(

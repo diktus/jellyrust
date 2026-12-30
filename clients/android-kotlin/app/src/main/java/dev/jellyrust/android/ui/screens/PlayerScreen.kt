@@ -141,6 +141,7 @@ fun PlayerScreen(
     onPlayNext: (MediaItemDto, List<MediaItemDto>) -> Unit,
     onClose: () -> Unit,
     liveStreamUrl: String? = null,
+    liveChannelId: String? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -389,6 +390,12 @@ fun PlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     hasMediaReady = true
                     refreshLiveFormats()
+                    if (isLiveStream && !liveChannelId.isNullOrBlank()) {
+                        val chId = liveChannelId
+                        CoroutineScope(Dispatchers.IO).launch {
+                            repository.reportIptvStatus(chId, online = true)
+                        }
+                    }
                 } else if (playbackState == Player.STATE_ENDED && !isLiveStream) {
                     playbackEnded = true
                     hasReportedStop = true
@@ -399,6 +406,15 @@ fun PlayerScreen(
                     }
                     if (nextQueue.isNotEmpty()) {
                         onPlayNext(nextQueue.first(), nextQueue.drop(1))
+                    }
+                }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                if (isLiveStream && !liveChannelId.isNullOrBlank()) {
+                    val chId = liveChannelId
+                    CoroutineScope(Dispatchers.IO).launch {
+                        repository.reportIptvStatus(chId, online = false)
                     }
                 }
             }

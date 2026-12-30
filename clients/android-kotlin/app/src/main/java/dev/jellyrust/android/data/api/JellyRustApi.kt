@@ -91,9 +91,21 @@ interface JellyRustApi {
         @Query("category") category: String? = null,
         @Query("country") country: String? = null,
         @Query("search") search: String? = null,
+        @Query("hide_offline") hideOffline: Boolean? = null,
         @Query("limit") limit: Int = 120,
         @Query("offset") offset: Int = 0,
     ): dev.jellyrust.android.data.model.IptvChannelsResponse
+
+    @POST("Iptv/CheckStatus")
+    suspend fun checkIptvStatus(
+        @Body request: dev.jellyrust.android.data.model.IptvHealthCheckRequest,
+    ): dev.jellyrust.android.data.model.IptvHealthCheckResponse
+
+    @POST("Iptv/Channels/{id}/Status")
+    suspend fun reportIptvStatus(
+        @Path("id") channelId: String,
+        @Body request: dev.jellyrust.android.data.model.IptvStatusReportRequest,
+    ): kotlinx.serialization.json.JsonObject
 
     @POST("Sessions/Playing/Progress")
     suspend fun reportProgress(@Body request: PlaybackProgressRequest): PlaybackProgressDto

@@ -270,8 +270,16 @@ struct PlayerView: View {
                 }
             }
         }
-        .onChange(of: engine.errorMessage) { _, _ in
+        .onChange(of: engine.isLoaded) { _, loaded in
+            if loaded, request.isLiveStream, let chId = request.liveChannelId {
+                Task { await state.reportIptvChannelStatus(channelId: chId, online: true) }
+            }
+        }
+        .onChange(of: engine.errorMessage) { _, err in
             updateDisplaySleepInhibition()
+            if err != nil, request.isLiveStream, let chId = request.liveChannelId {
+                Task { await state.reportIptvChannelStatus(channelId: chId, online: false) }
+            }
         }
         .onChange(of: showCodecPanel) { _, visible in
             if visible {

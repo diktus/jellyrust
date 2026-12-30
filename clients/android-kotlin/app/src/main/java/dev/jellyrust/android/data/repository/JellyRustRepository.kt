@@ -48,7 +48,7 @@ class JellyRustRepository(context: Context) {
         serverUrl = clean
         val okHttp = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val reqBuilder = chain.request().newBuilder()
                 accessToken?.let { tok ->
@@ -126,6 +126,7 @@ class JellyRustRepository(context: Context) {
         category: String? = null,
         country: String? = null,
         search: String? = null,
+        hideOffline: Boolean = false,
         limit: Int = 120,
         offset: Int = 0,
     ) = requireNotNull(api).listIptvChannels(
@@ -133,9 +134,37 @@ class JellyRustRepository(context: Context) {
         category = category,
         country = country,
         search = search,
+        hideOffline = if (hideOffline) true else null,
         limit = limit,
         offset = offset,
     )
+
+    suspend fun checkIptvStatus(
+        libraryId: String? = null,
+        country: String? = null,
+        category: String? = null,
+        search: String? = null,
+        limit: Int = 200,
+    ) = requireNotNull(api).checkIptvStatus(
+        dev.jellyrust.android.data.model.IptvHealthCheckRequest(
+            libraryId = libraryId,
+            country = country,
+            category = category,
+            search = search,
+            limit = limit,
+        )
+    )
+
+    suspend fun reportIptvStatus(channelId: String, online: Boolean) {
+        runCatching {
+            requireNotNull(api).reportIptvStatus(
+                channelId,
+                dev.jellyrust.android.data.model.IptvStatusReportRequest(
+                    status = if (online) "online" else "offline",
+                ),
+            )
+        }
+    }
 
     suspend fun refreshItemArtwork(itemId: String): ArtworkRefreshResult =
         requireNotNull(api).refreshItemArtwork(itemId)

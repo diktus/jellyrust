@@ -355,6 +355,10 @@ pub struct IptvChannelDto {
     pub country: Option<String>,
     #[serde(default)]
     pub language: Option<String>,
+    #[serde(default)]
+    pub status: Option<String>,
+    #[serde(default)]
+    pub last_checked_at: Option<DateTime<Utc>>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -367,4 +371,12 @@ pub struct IptvChannelsResponse {
     #[serde(default)]
     pub countries: Vec<IptvCategoryDto>,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IptvHealthCheckResponse {
+    pub checked: usize,
+    pub online: usize,
+    pub offline: usize,
+}
+
 

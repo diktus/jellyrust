@@ -30,6 +30,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -78,7 +79,9 @@ fun HomeScreen(
     iptvSelectedCategory: String,
     iptvSelectedCountry: String,
     iptvSearchQuery: String,
+    iptvHideOffline: Boolean,
     isLoadingIptv: Boolean,
+    isCheckingIptvStatus: Boolean,
     isScanning: Boolean,
     statusBanner: String?,
     posterUrlFor: (String?) -> String?,
@@ -93,8 +96,10 @@ fun HomeScreen(
     onIptvCategoryChange: (String) -> Unit,
     onIptvCountryChange: (String) -> Unit,
     onIptvSearchChange: (String) -> Unit,
+    onIptvHideOfflineChange: (Boolean) -> Unit,
     onIptvLoadMore: () -> Unit,
     onPlayIptvChannel: (IptvChannelDto) -> Unit,
+    onCheckIptvStatus: () -> Unit,
     onScanIptv: () -> Unit,
     onScanAll: () -> Unit,
     onScanLibrary: (String) -> Unit,
@@ -226,14 +231,18 @@ fun HomeScreen(
                     selectedCategory = iptvSelectedCategory,
                     selectedCountry = iptvSelectedCountry,
                     searchQuery = iptvSearchQuery,
+                    hideOffline = iptvHideOffline,
                     isLoading = isLoadingIptv,
+                    isCheckingStatus = isCheckingIptvStatus,
                     isAdmin = isAdmin,
                     isScanning = isScanning,
                     onCategoryChange = onIptvCategoryChange,
                     onCountryChange = onIptvCountryChange,
                     onSearchChange = onIptvSearchChange,
+                    onHideOfflineChange = onIptvHideOfflineChange,
                     onLoadMore = onIptvLoadMore,
                     onPlayChannel = onPlayIptvChannel,
+                    onCheckStatus = onCheckIptvStatus,
                     onScanIptv = onScanIptv,
                 )
 
@@ -1217,14 +1226,18 @@ private fun IptvTab(
     selectedCategory: String,
     selectedCountry: String,
     searchQuery: String,
+    hideOffline: Boolean,
     isLoading: Boolean,
+    isCheckingStatus: Boolean,
     isAdmin: Boolean,
     isScanning: Boolean,
     onCategoryChange: (String) -> Unit,
     onCountryChange: (String) -> Unit,
     onSearchChange: (String) -> Unit,
+    onHideOfflineChange: (Boolean) -> Unit,
     onLoadMore: () -> Unit,
     onPlayChannel: (IptvChannelDto) -> Unit,
+    onCheckStatus: () -> Unit,
     onScanIptv: () -> Unit,
 ) {
     var showCountryMenu by remember { mutableStateOf(false) }
@@ -1234,7 +1247,7 @@ private fun IptvTab(
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        // Header with LIVE dot + total channel count + Admin Update button
+        // Header with green live dot + total channel count + Admin Cek Status / Update buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1250,7 +1263,7 @@ private fun IptvTab(
                     modifier = Modifier
                         .size(10.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFFFF4D4F)),
+                        .background(Color(0xFF22C55E)),
                 )
                 Text(
                     text = "Live TV ($totalCount)",
@@ -1260,18 +1273,31 @@ private fun IptvTab(
             }
 
             if (isAdmin) {
-                FilledTonalButton(
-                    onClick = onScanIptv,
-                    enabled = !isScanning,
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (isScanning) "Updating..." else "Update",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = onCheckStatus,
+                        enabled = !isCheckingStatus && !isScanning,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = if (isCheckingStatus) "Cek..." else "Cek Status",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                    FilledTonalButton(
+                        onClick = onScanIptv,
+                        enabled = !isScanning && !isCheckingStatus,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (isScanning) "..." else "Update",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
         }
@@ -1359,13 +1385,20 @@ private fun IptvTab(
             }
         }
 
-        // Horizontal Category Filter Chips
-        if (categories.isNotEmpty()) {
-            Spacer(Modifier.height(10.dp))
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        // Horizontal Category & Hide-Offline Filter Chips
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item {
+                FilterChip(
+                    selected = hideOffline,
+                    onClick = { onHideOfflineChange(!hideOffline) },
+                    label = { Text(if (hideOffline) "✓ Sembunyikan Offline" else "Sembunyikan Offline") },
+                )
+            }
+            if (categories.isNotEmpty()) {
                 item {
                     FilterChip(
                         selected = selectedCategory.isEmpty(),
@@ -1407,7 +1440,7 @@ private fun IptvTab(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "Belum ada channel IPTV untuk filter ini. Tekan tombol Update atau ubah kategori.",
+                        text = "Belum ada channel IPTV untuk filter ini. Tekan tombol Update atau ubah filter.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = CinemaColors.TextSecondary,
                     )
@@ -1465,13 +1498,25 @@ private fun IptvChannelRowCard(
     val initials = remember(channel.name) {
         channel.name.trim().take(3).uppercase().ifEmpty { "TV" }
     }
+    val statusColor = when {
+        channel.isOnline -> Color(0xFF22C55E)
+        channel.isOffline -> Color(0xFF94A3B8)
+        else -> CinemaColors.AccentCyanBright
+    }
+    val statusLabel = when {
+        channel.isOnline -> "ONLINE"
+        channel.isOffline -> "OFFLINE"
+        else -> "LIVE"
+    }
 
     Surface(
         onClick = onClick,
         color = CinemaColors.Surface,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, CinemaColors.Border),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (channel.isOffline) 0.52f else 1f),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1522,13 +1567,13 @@ private fun IptvChannelRowCard(
                         modifier = Modifier
                             .size(6.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFFF4D4F)),
+                            .background(statusColor),
                     )
                     Text(
-                        text = "LIVE",
+                        text = statusLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFF5252),
+                        color = statusColor,
                     )
                     Text(
                         text = "• ${channel.category}",

@@ -46,7 +46,9 @@ final class AppState {
     var iptvSelectedCategory: String = ""
     var iptvSelectedCountry: String = ""
     var iptvSearchQuery: String = ""
+    var iptvHideOffline: Bool = false
     var isLoadingIptv: Bool = false
+    var isCheckingIptvStatus: Bool = false
     var activePlayback: PlaybackRequest? = nil
     var isPipMode: Bool = false
     var errorMessage: String? = nil
@@ -254,6 +256,7 @@ final class AppState {
                 category: iptvSelectedCategory.isEmpty ? nil : iptvSelectedCategory,
                 country: iptvSelectedCountry.isEmpty ? nil : iptvSelectedCountry,
                 search: iptvSearchQuery.isEmpty ? nil : iptvSearchQuery,
+                hideOffline: iptvHideOffline,
                 limit: 120,
                 offset: offset
             )
@@ -270,6 +273,35 @@ final class AppState {
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func checkIptvStatus() async {
+        guard let client, !isCheckingIptvStatus else { return }
+        isCheckingIptvStatus = true
+        statusMessage = "Mengecek status online/offline channel IPTV (maks. 200 channel)..."
+        defer { isCheckingIptvStatus = false }
+        let targetLib = selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil
+        do {
+            let rep = try await client.checkIptvStatus(
+                libraryId: targetLib,
+                country: iptvSelectedCountry.isEmpty ? nil : iptvSelectedCountry,
+                category: iptvSelectedCategory.isEmpty ? nil : iptvSelectedCategory,
+                search: iptvSearchQuery.isEmpty ? nil : iptvSearchQuery,
+                limit: 200
+            )
+            await loadIptvChannels(append: false)
+            statusMessage = "Cek status selesai: \(rep.online) online, \(rep.offline) offline (dari \(rep.checked) channel)."
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func reportIptvChannelStatus(channelId: String, online: Bool) async {
+        guard let client else { return }
+        await client.reportIptvStatus(channelId: channelId, online: online)
+        if isShowingIptv {
+            await loadIptvChannels(append: false)
         }
     }
 

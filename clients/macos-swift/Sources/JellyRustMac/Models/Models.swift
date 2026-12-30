@@ -286,14 +286,20 @@ struct IptvChannelDto: Codable, Identifiable, Hashable, Sendable {
     let tvgId: String?
     let country: String?
     let language: String?
+    let status: String?
+    let lastCheckedAt: String?
     let updatedAt: String
 
+    var isOnline: Bool { status?.lowercased() == "online" }
+    var isOffline: Bool { status?.lowercased() == "offline" }
+
     enum CodingKeys: String, CodingKey {
-        case id, name, category, country, language
+        case id, name, category, country, language, status
         case libraryId = "library_id"
         case streamUrl = "stream_url"
         case logoUrl = "logo_url"
         case tvgId = "tvg_id"
+        case lastCheckedAt = "last_checked_at"
         case updatedAt = "updated_at"
     }
 }
@@ -310,12 +316,36 @@ struct IptvChannelsResponse: Codable, Sendable {
     }
 }
 
+struct IptvStatusReportRequest: Codable, Sendable {
+    let status: String
+}
+
+struct IptvHealthCheckRequest: Codable, Sendable {
+    let libraryId: String?
+    let country: String?
+    let category: String?
+    let search: String?
+    let limit: Int
+
+    enum CodingKeys: String, CodingKey {
+        case country, category, search, limit
+        case libraryId = "library_id"
+    }
+}
+
+struct IptvHealthCheckResponse: Codable, Sendable {
+    let checked: Int
+    let online: Int
+    let offline: Int
+}
+
 struct PlaybackRequest: Identifiable, Sendable {
     let id = UUID()
     let item: MediaItemDto
     let resume: Bool
     let nextQueue: [MediaItemDto]
     let liveStreamURL: URL?
+    let liveChannelId: String?
     let isLiveStream: Bool
 
     init(
@@ -323,12 +353,14 @@ struct PlaybackRequest: Identifiable, Sendable {
         resume: Bool,
         nextQueue: [MediaItemDto] = [],
         liveStreamURL: URL? = nil,
+        liveChannelId: String? = nil,
         isLiveStream: Bool = false
     ) {
         self.item = item
         self.resume = resume
         self.nextQueue = nextQueue
         self.liveStreamURL = liveStreamURL
+        self.liveChannelId = liveChannelId
         self.isLiveStream = isLiveStream
     }
 
@@ -367,6 +399,7 @@ struct PlaybackRequest: Identifiable, Sendable {
             resume: false,
             nextQueue: [],
             liveStreamURL: url,
+            liveChannelId: ch.id,
             isLiveStream: true
         )
     }

@@ -447,15 +447,16 @@ pub async fn check_and_scan_iptv_library(
     let now = Utc::now().to_rfc3339();
     let mut tx = pool.begin().await?;
 
-    let existing_ids: HashSet<String> = sqlx::query_as::<_, (String,)>(
-        "SELECT id FROM iptv_channels WHERE library_id = ?",
-    )
-    .bind(library_id)
-    .fetch_all(&mut *tx)
-    .await?
-    .into_iter()
-    .map(|(id,)| id)
-    .collect();
+    let existing_status: std::collections::HashMap<String, (Option<String>, Option<String>)> =
+        sqlx::query_as::<_, (String, Option<String>, Option<String>)>(
+            "SELECT id, status, last_checked_at FROM iptv_channels WHERE library_id = ?",
+        )
+        .bind(library_id)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|(id, st, checked)| (id, (st, checked)))
+        .collect();
 
     sqlx::query("DELETE FROM iptv_channels WHERE library_id = ?")
         .bind(library_id)
@@ -467,17 +468,19 @@ pub async fn check_and_scan_iptv_library(
 
     for ch in &parsed {
         let ch_id = stable_channel_id(library_id, &ch.stream_url);
-        if existing_ids.contains(&ch_id) {
+        let (prev_status, prev_checked) = if let Some((st, chk)) = existing_status.get(&ch_id) {
             updated_items += 1;
+            (st.clone(), chk.clone())
         } else {
             added_items += 1;
-        }
+            (None, None)
+        };
 
         sqlx::query(
             r#"
             INSERT INTO iptv_channels (
-                id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, http_referrer, http_user_agent, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                id, library_id, name, stream_url, category, logo_url, tvg_id, country, language, http_referrer, http_user_agent, status, last_checked_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(&ch_id)
@@ -491,6 +494,8 @@ pub async fn check_and_scan_iptv_library(
         .bind(&ch.language)
         .bind(&ch.http_referrer)
         .bind(&ch.http_user_agent)
+        .bind(&prev_status)
+        .bind(&prev_checked)
         .bind(&now)
         .execute(&mut *tx)
         .await?;

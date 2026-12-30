@@ -435,16 +435,35 @@ struct LibraryView: View {
             : "Live TV (IPTV)"
 
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .center, spacing: 12) {
+            HStack(alignment: .center, spacing: 10) {
                 HStack(spacing: 8) {
                     Circle()
-                        .fill(Color.red)
+                        .fill(Color.green)
                         .frame(width: 10, height: 10)
                     Text("\(titleText) (\(state.iptvTotalCount))")
                         .font(.title.bold())
                         .foregroundStyle(CinemaColors.textPrimary)
                 }
                 Spacer()
+                Toggle("Sembunyikan Offline", isOn: $bindableState.iptvHideOffline)
+                    .toggleStyle(.button)
+                    .tint(CinemaColors.accentCyan)
+                    .onChange(of: state.iptvHideOffline) {
+                        Task { await state.loadIptvChannels(append: false) }
+                    }
+                if state.user?.isAdmin == true {
+                    Button {
+                        Task { await state.checkIptvStatus() }
+                    } label: {
+                        Label(
+                            state.isCheckingIptvStatus ? "Mengecek..." : "Cek Status",
+                            systemImage: "checkmark.circle"
+                        )
+                        .font(.caption.bold())
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(state.isCheckingIptvStatus)
+                }
                 if state.user?.isAdmin == true && state.activeIptvLibraryId != nil {
                     Button {
                         Task { await state.scanActiveIptvLibrary() }
@@ -1125,11 +1144,11 @@ private struct IptvChannelCardView: View {
                     HStack(spacing: 6) {
                         HStack(spacing: 4) {
                             Circle()
-                                .fill(Color.red)
+                                .fill(channel.isOnline ? Color.green : channel.isOffline ? Color.gray : CinemaColors.accentCyanBright)
                                 .frame(width: 6, height: 6)
-                            Text("LIVE")
+                            Text(channel.isOnline ? "ONLINE" : channel.isOffline ? "OFFLINE" : "LIVE")
                                 .font(.system(size: 9, weight: .heavy))
-                                .foregroundStyle(Color.red)
+                                .foregroundStyle(channel.isOnline ? Color.green : channel.isOffline ? Color.gray : CinemaColors.accentCyanBright)
                         }
                         Text(channel.category)
                             .font(.caption2.bold())
@@ -1151,6 +1170,7 @@ private struct IptvChannelCardView: View {
             .padding(10)
             .background(CinemaColors.card, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(CinemaColors.border, lineWidth: 1))
+            .opacity(channel.isOffline ? 0.52 : 1.0)
         }
         .buttonStyle(.plain)
     }

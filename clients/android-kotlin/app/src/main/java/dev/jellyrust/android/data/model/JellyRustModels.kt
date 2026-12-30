@@ -201,8 +201,13 @@ data class IptvChannelDto(
     @SerialName("tvg_id") val tvgId: String? = null,
     val country: String? = null,
     val language: String? = null,
+    val status: String? = null,
+    @SerialName("last_checked_at") val lastCheckedAt: String? = null,
     @SerialName("updated_at") val updatedAt: String = "",
 ) {
+    val isOnline: Boolean get() = status.equals("online", ignoreCase = true)
+    val isOffline: Boolean get() = status.equals("offline", ignoreCase = true)
+
     fun toLiveMediaItem(): MediaItemDto {
         val metaTag = listOfNotNull(
             category.takeIf { it.isNotBlank() },
@@ -228,6 +233,27 @@ data class IptvChannelsResponse(
     @SerialName("total_count") val totalCount: Long = 0,
     val categories: List<IptvCategoryDto> = emptyList(),
     val countries: List<IptvCategoryDto> = emptyList(),
+)
+
+@Serializable
+data class IptvStatusReportRequest(
+    val status: String,
+)
+
+@Serializable
+data class IptvHealthCheckRequest(
+    @SerialName("library_id") val libraryId: String? = null,
+    val country: String? = null,
+    val category: String? = null,
+    val search: String? = null,
+    val limit: Int = 200,
+)
+
+@Serializable
+data class IptvHealthCheckResponse(
+    val checked: Int = 0,
+    val online: Int = 0,
+    val offline: Int = 0,
 )
 
 enum class StreamMode { DIRECT, HLS }

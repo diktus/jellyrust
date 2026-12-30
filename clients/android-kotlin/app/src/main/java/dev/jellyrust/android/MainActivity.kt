@@ -145,6 +145,7 @@ private data class ActivePlayback(
     val resume: Boolean,
     val queue: List<MediaItemDto> = emptyList(),
     val liveStreamUrl: String? = null,
+    val liveChannelId: String? = null,
 )
 
 @Composable
@@ -186,7 +187,9 @@ private fun JellyRustAndroidApp(
     var iptvSelectedCategory by remember { mutableStateOf("") }
     var iptvSelectedCountry by remember { mutableStateOf("") }
     var iptvSearchQuery by remember { mutableStateOf("") }
+    var iptvHideOffline by remember { mutableStateOf(false) }
     var isLoadingIptv by remember { mutableStateOf(false) }
+    var isCheckingIptvStatus by remember { mutableStateOf(false) }
 
     var isScanning by remember { mutableStateOf(false) }
     var statusBanner by remember { mutableStateOf<String?>(null) }
@@ -208,6 +211,7 @@ private fun JellyRustAndroidApp(
                     category = iptvSelectedCategory.takeIf { it.isNotBlank() },
                     country = iptvSelectedCountry.takeIf { it.isNotBlank() },
                     search = iptvSearchQuery.trim().takeIf { it.isNotBlank() },
+                    hideOffline = iptvHideOffline,
                     limit = 120,
                     offset = offset,
                 )
@@ -284,7 +288,7 @@ private fun JellyRustAndroidApp(
     }
 
     // Load & filter Live TV (IPTV) channels when Live TV tab or filters change
-    LaunchedEffect(activeTab, currentUser, iptvSelectedCategory, iptvSelectedCountry, iptvSearchQuery) {
+    LaunchedEffect(activeTab, currentUser, iptvSelectedCategory, iptvSelectedCountry, iptvSearchQuery, iptvHideOffline) {
         if (currentUser == null || activeTab != MainTab.IPTV) return@LaunchedEffect
         if (iptvSearchQuery.isNotBlank()) {
             delay(280)
@@ -371,7 +375,11 @@ private fun JellyRustAndroidApp(
                     onUpdateAutoPip(false, Rational(16, 9))
                     val wasLive = pb.liveStreamUrl != null
                     activePlayback = null
-                    if (!wasLive) {
+                    if (wasLive) {
+                        if (activeTab == MainTab.IPTV) {
+                            loadIptvChannels(append = false)
+                        }
+                    } else {
                         refreshCatalog()
                         detailItem?.let { current ->
                             scope.launch { runCatching { detailItem = repository.getItem(current.id) } }
@@ -379,6 +387,7 @@ private fun JellyRustAndroidApp(
                     }
                 },
                 liveStreamUrl = pb.liveStreamUrl,
+                liveChannelId = pb.liveChannelId,
             )
         }
 
@@ -451,7 +460,9 @@ private fun JellyRustAndroidApp(
                 iptvSelectedCategory = iptvSelectedCategory,
                 iptvSelectedCountry = iptvSelectedCountry,
                 iptvSearchQuery = iptvSearchQuery,
+                iptvHideOffline = iptvHideOffline,
                 isLoadingIptv = isLoadingIptv,
+                isCheckingIptvStatus = isCheckingIptvStatus,
                 isScanning = isScanning,
                 statusBanner = statusBanner,
                 posterUrlFor = { rel -> repository.buildPosterUrl(rel) },
@@ -472,13 +483,35 @@ private fun JellyRustAndroidApp(
                 onIptvCategoryChange = { cat -> iptvSelectedCategory = cat },
                 onIptvCountryChange = { country -> iptvSelectedCountry = country },
                 onIptvSearchChange = { q -> iptvSearchQuery = q },
+                onIptvHideOfflineChange = { hide -> iptvHideOffline = hide },
                 onIptvLoadMore = { loadIptvChannels(append = true) },
                 onPlayIptvChannel = { ch ->
                     activePlayback = ActivePlayback(
                         item = ch.toLiveMediaItem(),
                         resume = false,
                         liveStreamUrl = ch.streamUrl,
+                        liveChannelId = ch.id,
                     )
+                },
+                onCheckIptvStatus = {
+                    scope.launch {
+                        if (isCheckingIptvStatus) return@launch
+                        isCheckingIptvStatus = true
+                        showBanner("Mengecek status channel IPTV (maks. 200 channel)...")
+                        runCatching {
+                            val rep = repository.checkIptvStatus(
+                                country = iptvSelectedCountry.takeIf { it.isNotBlank() },
+                                category = iptvSelectedCategory.takeIf { it.isNotBlank() },
+                                search = iptvSearchQuery.trim().takeIf { it.isNotBlank() },
+                                limit = 200,
+                            )
+                            loadIptvChannels(append = false)
+                            showBanner("Cek status: ${rep.online} online, ${rep.offline} offline (dari ${rep.checked})")
+                        }.onFailure {
+                            showBanner("Gagal cek status: ${it.localizedMessage}")
+                        }
+                        isCheckingIptvStatus = false
+                    }
                 },
                 onScanIptv = {
                     scope.launch {
