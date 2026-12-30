@@ -29,10 +29,15 @@ pub struct JellyRustClient {
 impl JellyRustClient {
     pub fn new(base_url: impl Into<String>) -> Self {
         let base_url = base_url.into().trim_end_matches('/').to_string();
+        let http = Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(8))
+            .timeout(std::time::Duration::from_secs(25))
+            .build()
+            .unwrap_or_else(|_| Client::new());
         Self {
             base_url,
             token: None,
-            http: Client::new(),
+            http,
         }
     }
 

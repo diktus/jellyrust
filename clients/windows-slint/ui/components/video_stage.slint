@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { PlayIcon, PauseIcon, InfoIcon, CloseIcon, BackArrowIcon } from "icons.slint";
 
 export component VideoStage inherits Rectangle {
     in property <bool> visible-stage: false;
@@ -21,7 +22,7 @@ export component VideoStage inherits Rectangle {
     callback toggle-play();
     callback close-stage();
 
-    background: #000000;
+    background: #080b12;
     clip: true;
 
     VerticalLayout {
@@ -43,19 +44,27 @@ export component VideoStage inherits Rectangle {
                     horizontal-stretch: 1;
 
                     Rectangle {
-                        width: 96px;
+                        width: 102px;
                         height: 34px;
+                        y: 12px;
                         border-radius: Theme.radius-sm;
                         background: back-ta.has-hover ? #252e40 : Theme.bg-elevated;
                         border-color: Theme.border-subtle;
                         border-width: 1px;
-                        Text {
-                            text: "← Kembali";
-                            color: Theme.text-primary;
-                            font-size: 12px;
-                            font-weight: 600;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            BackArrowIcon {
+                                icon-color: Theme.text-primary;
+                                y: 10px;
+                            }
+                            Text {
+                                text: "Kembali";
+                                color: Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
                         }
                         back-ta := TouchArea { clicked => { root.close-stage(); } }
                     }
@@ -85,35 +94,55 @@ export component VideoStage inherits Rectangle {
                     alignment: center;
 
                     Rectangle {
-                        width: 114px;
+                        width: 118px;
                         height: 34px;
+                        y: 12px;
                         border-radius: Theme.radius-sm;
                         background: show-codec-panel ? Theme.accent-soft : Theme.bg-elevated;
                         border-color: show-codec-panel ? Theme.accent : Theme.border-subtle;
                         border-width: 1px;
-                        Text {
-                            text: "ℹ Info Codec";
-                            color: show-codec-panel ? Theme.accent-bright : Theme.text-primary;
-                            font-size: 12px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            InfoIcon {
+                                icon-color: show-codec-panel ? Theme.accent-bright : Theme.text-primary;
+                                y: 10px;
+                            }
+                            Text {
+                                text: "Info Codec";
+                                color: show-codec-panel ? Theme.accent-bright : Theme.text-primary;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
                         }
                         TouchArea { clicked => { root.show-codec-panel = !root.show-codec-panel; } }
                     }
 
                     Rectangle {
-                        width: 96px;
+                        width: 98px;
                         height: 34px;
+                        y: 12px;
                         border-radius: Theme.radius-sm;
                         background: Theme.play-white;
-                        Text {
-                            text: is-playing ? "⏸ Pause" : "▶ Putar";
-                            color: Theme.play-white-ink;
-                            font-size: 12px;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            if is-playing : PauseIcon {
+                                icon-color: Theme.play-white-ink;
+                                y: 11px;
+                            }
+                            if !is-playing : PlayIcon {
+                                icon-color: Theme.play-white-ink;
+                                y: 11px;
+                            }
+                            Text {
+                                text: is-playing ? "Pause" : "Putar";
+                                color: Theme.play-white-ink;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
                         }
                         TouchArea { clicked => { root.toggle-play(); } }
                     }
@@ -121,118 +150,106 @@ export component VideoStage inherits Rectangle {
             }
         }
 
-        // Native RGB24 Video Surface + Floating Codec Info HUD + Live WebVTT Subtitle Overlay
+        // Native mpv Session Status + Codec Info Panel (no fake orange wave!)
         Rectangle {
             vertical-stretch: 1;
-            background: #000000;
+            background: @radial-gradient(circle, #0d2030 0%, #080a0f 70%);
 
-            Image {
-                width: 100%;
-                height: 100%;
-                source: root.frame;
-                image-fit: contain;
-            }
+            VerticalLayout {
+                alignment: center;
+                padding: 32px;
+                spacing: 16px;
 
-            // Floating Codec Info HUD Card (top-right)
-            if show-codec-panel : Rectangle {
-                x: parent.width - self.width - 18px;
-                y: 16px;
-                width: 330px;
-                border-radius: Theme.radius-md;
-                background: #0c1018eb;
-                border-color: #00a4dc88;
-                border-width: 1px;
+                Rectangle {
+                    width: 520px;
+                    border-radius: Theme.radius-lg;
+                    background: #0c1018ee;
+                    border-color: #00a4dc66;
+                    border-width: 1px;
 
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
+                    VerticalLayout {
+                        padding: 24px;
+                        spacing: 12px;
 
-                    HorizontalLayout {
-                        alignment: space-between;
-                        Text {
-                            text: "ℹ Info Codec & Stream";
-                            color: Theme.text-primary;
-                            font-size: 13px;
-                            font-weight: 700;
-                            vertical-alignment: center;
-                        }
-                        Rectangle {
-                            width: 26px;
-                            height: 24px;
-                            border-radius: 6px;
-                            background: Theme.bg-elevated;
-                            Text {
-                                text: "✕";
-                                color: Theme.text-secondary;
-                                font-size: 11px;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                InfoIcon {
+                                    icon-color: Theme.accent-bright;
+                                    y: 3px;
+                                }
+                                Text {
+                                    text: "Pemutaran Aktif di Jendela Native mpv";
+                                    color: Theme.text-primary;
+                                    font-size: 15px;
+                                    font-weight: 800;
+                                    vertical-alignment: center;
+                                }
                             }
-                            TouchArea { clicked => { root.show-codec-panel = false; } }
+                            Rectangle {
+                                width: 28px;
+                                height: 26px;
+                                border-radius: 6px;
+                                background: Theme.bg-elevated;
+                                CloseIcon {
+                                    icon-color: Theme.text-secondary;
+                                    x: 8px;
+                                    y: 7px;
+                                }
+                                TouchArea { clicked => { root.close-stage(); } }
+                            }
                         }
-                    }
 
-                    Rectangle { height: 1px; background: Theme.border-subtle; }
+                        Text {
+                            text: "Video & audio diputar langsung dengan akselerasi hardware D3D11 (MKV, HEVC, AC3/EAC3, IPTV HLS). Tekan F atau klik ganda di jendela video untuk Layar Penuh.";
+                            color: Theme.text-secondary;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
 
-                    HorizontalLayout {
-                        Text { text: "Video Codec"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: video-codec; color: Theme.accent-bright; font-size: 12px; font-weight: 700; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Audio Codec"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: audio-codec; color: Theme.accent-bright; font-size: 12px; font-weight: 700; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Resolusi"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: resolution; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Container"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: container; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Bitrate"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: bitrate; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Ukuran File"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: size-label; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Subtitle"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: subtitles-label; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Mode Putar"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: mode-label; color: Theme.watched; font-size: 12px; font-weight: 700; }
-                    }
-                    HorizontalLayout {
-                        Text { text: "Pipeline"; color: Theme.text-muted; font-size: 11px; horizontal-stretch: 1; }
-                        Text { text: decoder-badge; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
-                    }
-                }
-            }
+                        Rectangle { height: 1px; background: Theme.border-subtle; }
 
-            if subtitle-text != "" : Rectangle {
-                y: parent.height - self.height - 26px;
-                x: (parent.width - self.width) / 2;
-                max-width: parent.width * 0.82;
-                border-radius: 8px;
-                background: #000000d0;
-
-                HorizontalLayout {
-                    padding-top: 8px;
-                    padding-bottom: 8px;
-                    padding-left: 16px;
-                    padding-right: 16px;
-
-                    Text {
-                        text: subtitle-text;
-                        color: #ffffff;
-                        font-size: 17px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
+                        HorizontalLayout {
+                            Text { text: "Judul"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: title; color: Theme.text-primary; font-size: 12px; font-weight: 700; overflow: elide; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Video Codec"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: video-codec; color: Theme.accent-bright; font-size: 12px; font-weight: 700; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Audio Codec"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: audio-codec; color: Theme.accent-bright; font-size: 12px; font-weight: 700; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Resolusi"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: resolution; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Container"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: container; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Bitrate"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: bitrate; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Ukuran File"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: size-label; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Subtitle"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: subtitles-label; color: Theme.text-primary; font-size: 12px; font-weight: 600; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Mode Putar"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: mode-label; color: Theme.watched; font-size: 12px; font-weight: 700; }
+                        }
+                        HorizontalLayout {
+                            Text { text: "Engine"; color: Theme.text-muted; font-size: 12px; horizontal-stretch: 1; }
+                            Text { text: decoder-badge; color: Theme.text-secondary; font-size: 11px; overflow: elide; }
+                        }
                     }
                 }
             }

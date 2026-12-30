@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release tag to attach prebuilt binaries (Android APK, STB server, Windows Slint)"
+        description: "GitHub Release tag to attach prebuilt binaries (Android APK, STB server, Windows Slint + mpv)"
         required: true
         default: "v0.1.0"
 
@@ -18,6 +18,35 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Prepare Windows mpv engine bundle (mpv-windows-x86_64.zip + JellyRust-Windows-x86_64.zip)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets mpv-stage win-bundle
+
+          # Download official static x86_64 mpv build for Windows
+          gh release download \
+            --repo shinchiro/mpv-winbuild-cmake \
+            --pattern "mpv-x86_64-20*.7z" \
+            --dir mpv-stage
+
+          ARCHIVE="$(ls mpv-stage/mpv-x86_64-*.7z | head -n 1)"
+          7z x "$ARCHIVE" -ompv-stage/extracted -y >/dev/null
+
+          # Collect mpv.exe and any required runtime DLLs (e.g. d3dcompiler_43.dll)
+          mkdir -p mpv-stage/dist
+          find mpv-stage/extracted -maxdepth 2 -type f \( -iname "mpv.exe" -o -iname "*.dll" \) -exec cp {} mpv-stage/dist/ \;
+          ls -lh mpv-stage/dist/
+
+          # 1. Standalone mpv-windows-x86_64.zip (auto-downloaded on first play by JellyRust-Windows-Slint-x86_64.exe)
+          (cd mpv-stage/dist && zip -9 -r ../../release-assets/mpv-windows-x86_64.zip .)
+
+          # 2. All-in-one portable JellyRust-Windows-x86_64.zip (JellyRust.exe + mpv.exe ready offline)
+          cp prebuilt/jellyrust-windows-slint.exe win-bundle/JellyRust.exe
+          cp mpv-stage/dist/* win-bundle/
+          (cd win-bundle && zip -9 -r ../release-assets/JellyRust-Windows-x86_64.zip .)
+
       - name: Upload prebuilt binaries & installer to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -27,7 +56,6 @@ jobs:
             TAG="v0.1.0"
           fi
 
-          mkdir -p release-assets
           cp prebuilt/JellyRust-Android.apk release-assets/
           cp prebuilt/jellyrust-windows-slint.exe release-assets/JellyRust-Windows-Slint-x86_64.exe
           cp prebuilt/jellyrust-server-linux-aarch64 release-assets/

@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { PlayIcon, CheckIcon } from "icons.slint";
 
 export struct MediaItemView {
     id: string,
@@ -109,8 +110,15 @@ export component PosterCard inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 6px;
                     padding-right: 6px;
+                    spacing: 4px;
+                    if item.played : CheckIcon {
+                        icon-color: Theme.watched;
+                        width: 10px;
+                        height: 10px;
+                        y: 5px;
+                    }
                     Text {
-                        text: item.played ? "✓ Selesai" : item.res-badge;
+                        text: item.played ? "Selesai" : item.res-badge;
                         color: item.played ? Theme.watched : Theme.text-primary;
                         font-size: 10px;
                         font-weight: 700;
@@ -203,12 +211,12 @@ export component ContinueWatchingCard inherits Rectangle {
                 background: ta.has-hover ? Theme.play-white : #00000099;
                 border-width: 1.5px;
                 border-color: #ffffffcc;
-                Text {
-                    text: "▶";
-                    color: ta.has-hover ? Theme.play-white-ink : #ffffff;
-                    font-size: 15px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                PlayIcon {
+                    icon-color: ta.has-hover ? Theme.play-white-ink : #ffffff;
+                    width: 16px;
+                    height: 16px;
+                    x: 14px;
+                    y: 13px;
                 }
             }
 
@@ -337,7 +345,7 @@ export component MediaCard inherits Rectangle {
                 if item.video-codec != "" : TechPill { label: item.video-codec; }
                 if item.audio-codec != "" : TechPill { label: item.audio-codec; }
                 if item.container != "" : TechPill { label: item.container; }
-                if item.played : TechPill { label: "✓ Selesai"; watched: true; }
+                if item.played : TechPill { label: "Selesai"; watched: true; }
             }
         }
 
@@ -351,13 +359,22 @@ export component MediaCard inherits Rectangle {
                 border-radius: Theme.radius-sm;
                 background: play-ta.has-hover ? Theme.play-white-hover : Theme.play-white;
 
-                Text {
-                    text: item.has-resume ? "▶ Lanjut" : "▶ Putar";
-                    color: Theme.play-white-ink;
-                    font-size: 12px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    PlayIcon {
+                        icon-color: Theme.play-white-ink;
+                        width: 11px;
+                        height: 11px;
+                        y: 12px;
+                    }
+                    Text {
+                        text: item.has-resume ? "Lanjut" : "Putar";
+                        color: Theme.play-white-ink;
+                        font-size: 12px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
                 }
 
                 play-ta := TouchArea {

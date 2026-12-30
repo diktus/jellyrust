@@ -2253,11 +2253,14 @@ dependencies = [
 
 [[package]]
 name = "jellyrust-windows-slint"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
+ "futures-util",
  "image",
  "jellyrust-client",
  "jellyrust-core",
+ "reqwest",
+ "serde_json",
  "slint",
  "slint-build",
  "tokio",

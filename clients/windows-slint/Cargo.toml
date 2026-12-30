@@ -1,8 +1,8 @@
 [package]
 name = "jellyrust-windows-slint"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
-description = "Native Windows desktop media player for JellyRust built with Rust and Slint (Movies, Serial TV, Live TV IPTV + EPG, Direct Play RGB24)"
+description = "Native Windows desktop media player for JellyRust built with Rust, Slint, and native mpv engine (MKV, HEVC, Subtitles, Live TV IPTV + EPG)"
 
 [dependencies]
 jellyrust-core = { path = "../../crates/jellyrust-core" }
@@ -15,7 +15,10 @@ slint = { version = "1.9", default-features = false, features = [
     "renderer-software",
 ] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
-tokio = { version = "1.42", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde_json = "1.0"
+futures-util = "0.3"
+tokio = { version = "1.42", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util", "fs", "net"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 

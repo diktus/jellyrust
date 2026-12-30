@@ -161,6 +161,15 @@ impl NativePlayerState {
         }
     }
 
+    pub fn active_subtitle_url(&self) -> Option<String> {
+        if self.is_live {
+            return None;
+        }
+        self.subtitle_index
+            .and_then(|idx| self.playback.subtitle_urls.get(idx))
+            .map(|s| s.url.clone())
+    }
+
     pub fn cycle_subtitle(&mut self) {
         if self.is_live || self.playback.subtitle_urls.is_empty() {
             self.subtitle_index = None;
@@ -205,7 +214,7 @@ impl NativePlayerState {
 
     pub fn formatted_time(&self) -> String {
         if self.is_live {
-            return format!("LIVE · {}", format_secs(self.position_secs));
+            return format!("LIVE | {}", format_secs(self.position_secs));
         }
         format!(
             "{} / {}",
@@ -254,9 +263,9 @@ pub fn format_resolution_detail(width: Option<i32>, height: Option<i32>) -> Stri
     match (width, height) {
         (Some(w), Some(h)) if w > 0 && h > 0 => {
             if tag.is_empty() {
-                format!("{w}×{h}")
+                format!("{w}x{h}")
             } else {
-                format!("{w}×{h} ({tag})")
+                format!("{w}x{h} ({tag})")
             }
         }
         _ if !tag.is_empty() => tag,
@@ -294,13 +303,13 @@ pub fn format_bitrate(bps: Option<i64>) -> String {
     match bps {
         Some(b) if b >= 1_000_000 => format!("{:.1} Mbps", b as f64 / 1_000_000.0),
         Some(b) if b > 0 => format!("{} kbps", b / 1000),
-        _ => "—".into(),
+        _ => "-".into(),
     }
 }
 
 pub fn format_bytes(bytes: i64) -> String {
     if bytes <= 0 {
-        return "—".into();
+        return "-".into();
     }
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut v = bytes as f64;

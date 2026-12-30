@@ -3,6 +3,7 @@ import { Theme } from "theme.slint";
 import { MediaCard, MediaItemView, PosterCard, ContinueWatchingCard, TechPill } from "components/media_card.slint";
 import { PlayerBar } from "components/player_bar.slint";
 import { VideoStage } from "components/video_stage.slint";
+import { PlayIcon, SyncIcon, InfoIcon, CheckIcon, BackArrowIcon } from "components/icons.slint";
 
 export struct LibraryView {
     id: string,
@@ -44,7 +45,7 @@ export struct IptvChipView {
 }
 
 export component AppWindow inherits Window {
-    title: "JellyRust — Cinema Player (Slint)";
+    title: "JellyRust - Cinema Player";
     icon: @image-url("../assets/icon.png");
     preferred-width: 1280px;
     preferred-height: 840px;
@@ -65,6 +66,7 @@ export component AppWindow inherits Window {
     // "home" | "library" | "shows" | "iptv" | "search" | "series-detail" | "item-detail"
     in-out property <string> view-mode: "home";
     in-out property <bool> filter-unwatched: false;
+    in-out property <bool> catalog-loading: false;
     in-out property <[LibraryView]> libraries: [];
     in-out property <[LibraryView]> iptv-libraries: [];
     in-out property <int> total-iptv-count: 0;
@@ -103,12 +105,12 @@ export component AppWindow inherits Window {
     in-out property <[IptvChipView]> iptv-category-chips: [];
     in-out property <[IptvChannelView]> iptv-channels: [];
 
-    // Native Video Frame, Playback & Codec Info state
+    // Native mpv Playback & Codec Info state
     in-out property <bool> player-active: false;
     in-out property <bool> stage-open: false;
     in-out property <bool> show-codec-panel: false;
     in-out property <image> video-frame;
-    in-out property <string> decoder-badge: "Native RGB24";
+    in-out property <string> decoder-badge: "Native mpv Engine";
     in-out property <string> active-subtitle-text: "";
     in-out property <bool> player-is-playing: false;
     in-out property <string> player-title: "";
@@ -117,8 +119,8 @@ export component AppWindow inherits Window {
     in-out property <string> player-audio-codec: "Auto / Native";
     in-out property <string> player-resolution: "Otomatis";
     in-out property <string> player-container: "VIDEO";
-    in-out property <string> player-bitrate: "—";
-    in-out property <string> player-size: "—";
+    in-out property <string> player-bitrate: "-";
+    in-out property <string> player-size: "-";
     in-out property <string> player-subtitles-info: "Tidak ada";
     in-out property <string> player-mode-label: "Direct Play";
     in-out property <string> player-subtitle-label: "Off";
@@ -187,13 +189,12 @@ export component AppWindow inherits Window {
                         height: 40px;
                         border-radius: 11px;
                         background: @linear-gradient(145deg, #00c4ff 0%, #0077b6 100%);
-                        Text {
-                            text: "▶";
-                            color: Theme.accent-ink;
-                            font-size: 16px;
-                            font-weight: 900;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        PlayIcon {
+                            icon-color: Theme.accent-ink;
+                            width: 18px;
+                            height: 18px;
+                            x: 12px;
+                            y: 11px;
                         }
                     }
 
@@ -206,7 +207,7 @@ export component AppWindow inherits Window {
                             font-weight: 800;
                         }
                         Text {
-                            text: "Desktop Cinema Player · Direct Play & Native Frames";
+                            text: "Desktop Cinema Player | Native mpv & Direct Play";
                             color: Theme.text-secondary;
                             font-size: 11px;
                         }
@@ -331,13 +332,12 @@ export component AppWindow inherits Window {
                             height: 30px;
                             border-radius: 8px;
                             background: @linear-gradient(145deg, #00c4ff 0%, #0077b6 100%);
-                            Text {
-                                text: "▶";
-                                color: Theme.accent-ink;
-                                font-size: 12px;
-                                font-weight: 900;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            PlayIcon {
+                                icon-color: Theme.accent-ink;
+                                width: 13px;
+                                height: 13px;
+                                x: 9px;
+                                y: 8px;
                             }
                         }
                         Text {
@@ -478,13 +478,22 @@ export component AppWindow inherits Window {
                         height: 36px;
                         border-radius: Theme.radius-sm;
                         background: Theme.accent;
-                        Text {
-                            text: "▶ Buka Layar Video";
-                            color: Theme.accent-ink;
-                            font-size: 12px;
-                            font-weight: 800;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            InfoIcon {
+                                icon-color: Theme.accent-ink;
+                                width: 14px;
+                                height: 14px;
+                                y: 11px;
+                            }
+                            Text {
+                                text: "Info Pemutaran";
+                                color: Theme.accent-ink;
+                                font-size: 12px;
+                                font-weight: 800;
+                                vertical-alignment: center;
+                            }
                         }
                         TouchArea { clicked => { root.stage-open = true; } }
                     }
@@ -509,19 +518,28 @@ export component AppWindow inherits Window {
                             overflow: elide;
                         }
                         Rectangle {
-                            width: 62px;
+                            width: 68px;
                             height: 28px;
                             border-radius: 6px;
                             background: Theme.bg-elevated;
                             border-width: 1px;
                             border-color: Theme.border-subtle;
-                            Text {
-                                text: "↻ Sync";
-                                color: Theme.accent-bright;
-                                font-size: 11px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 4px;
+                                SyncIcon {
+                                    icon-color: Theme.accent-bright;
+                                    width: 12px;
+                                    height: 12px;
+                                    y: 8px;
+                                }
+                                Text {
+                                    text: "Sync";
+                                    color: Theme.accent-bright;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                             TouchArea { clicked => { root.request-refresh(); } }
                         }
@@ -572,7 +590,7 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                // ================= VIEW 1: BERANDA (NETFLIX × JELLYFIN × EMBY) =================
+                // ================= VIEW 1: BERANDA (NETFLIX / JELLYFIN / EMBY) =================
                 if view-mode == "home" : ScrollView {
                     vertical-stretch: 1;
                     VerticalLayout {
@@ -648,13 +666,22 @@ export component AppWindow inherits Window {
                                         height: 42px;
                                         border-radius: Theme.radius-sm;
                                         background: hero-play-ta.has-hover ? Theme.play-white-hover : Theme.play-white;
-                                        Text {
-                                            text: hero-item.has-resume ? "▶ Lanjutkan" : "▶ Putar Sekarang";
-                                            color: Theme.play-white-ink;
-                                            font-size: 13px;
-                                            font-weight: 800;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 8px;
+                                            PlayIcon {
+                                                icon-color: Theme.play-white-ink;
+                                                width: 13px;
+                                                height: 13px;
+                                                y: 14px;
+                                            }
+                                            Text {
+                                                text: hero-item.has-resume ? "Lanjutkan" : "Putar Sekarang";
+                                                color: Theme.play-white-ink;
+                                                font-size: 13px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
                                         }
                                         hero-play-ta := TouchArea {
                                             clicked => { root.play-item(hero-item.id, hero-item.has-resume); }
@@ -711,7 +738,7 @@ export component AppWindow inherits Window {
                             HorizontalLayout {
                                 alignment: space-between;
                                 Text {
-                                    text: "Film & Media Terbaru";
+                                    text: "Film Terbaru";
                                     color: Theme.text-primary;
                                     font-size: 18px;
                                     font-weight: 700;
@@ -722,7 +749,7 @@ export component AppWindow inherits Window {
                                     border-radius: 6px;
                                     background: transparent;
                                     Text {
-                                        text: "Lihat Semua →";
+                                        text: "Lihat Semua >";
                                         color: Theme.accent-bright;
                                         font-size: 12px;
                                         font-weight: 600;
@@ -759,7 +786,7 @@ export component AppWindow inherits Window {
                                     width: 112px;
                                     height: 28px;
                                     Text {
-                                        text: "Lihat Semua →";
+                                        text: "Lihat Semua >";
                                         color: Theme.accent-bright;
                                         font-size: 12px;
                                         font-weight: 600;
@@ -827,7 +854,7 @@ export component AppWindow inherits Window {
                                     width: 170px;
                                     height: 28px;
                                     Text {
-                                        text: "Semua Live TV (" + root.total-iptv-count + ") →";
+                                        text: "Semua Live TV (" + root.total-iptv-count + ") >";
                                         color: Theme.accent-bright;
                                         font-size: 12px;
                                         font-weight: 600;
@@ -857,12 +884,13 @@ export component AppWindow inherits Window {
                                             y: 13px;
                                             border-radius: 18px;
                                             background: #ef44442e;
-                                            Text {
-                                                text: "●";
-                                                color: #ff5252;
-                                                font-size: 14px;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
+                                            Rectangle {
+                                                width: 12px;
+                                                height: 12px;
+                                                x: 12px;
+                                                y: 12px;
+                                                border-radius: 6px;
+                                                background: #ff5252;
                                             }
                                         }
 
@@ -871,14 +899,14 @@ export component AppWindow inherits Window {
                                             alignment: center;
                                             spacing: 2px;
                                             Text {
-                                                text: ilib.name + " · " + ilib.item-count + " channel";
+                                                text: ilib.name + " | " + ilib.item-count + " channel";
                                                 color: Theme.text-primary;
                                                 font-size: 14px;
                                                 font-weight: 700;
                                                 overflow: elide;
                                             }
                                             Text {
-                                                text: "Sumber Live TV IPTV · filter negara, kategori, dan status online";
+                                                text: "Sumber Live TV IPTV | filter negara, kategori, dan status online";
                                                 color: Theme.text-secondary;
                                                 font-size: 11px;
                                                 overflow: elide;
@@ -886,7 +914,7 @@ export component AppWindow inherits Window {
                                         }
 
                                         Text {
-                                            text: "Buka →";
+                                            text: "Buka >";
                                             color: Theme.accent-bright;
                                             font-size: 12px;
                                             font-weight: 700;
@@ -905,7 +933,7 @@ export component AppWindow inherits Window {
                 // ================= VIEW 2: PUSTAKA / LIBRARY =================
                 if view-mode == "library" : VerticalLayout {
                     vertical-stretch: 1;
-                    spacing: 14px;
+                    spacing: 12px;
 
                     HorizontalLayout {
                         spacing: 10px;
@@ -919,19 +947,28 @@ export component AppWindow inherits Window {
                         }
 
                         if !active-library-is-shows : Rectangle {
-                            width: 138px;
+                            width: 146px;
                             height: 34px;
                             border-radius: Theme.radius-sm;
                             background: filter-unwatched ? Theme.accent-soft : Theme.bg-elevated;
                             border-color: filter-unwatched ? Theme.accent : Theme.border-subtle;
                             border-width: 1px;
-                            Text {
-                                text: filter-unwatched ? "✓ Belum Ditonton" : "Belum Ditonton";
-                                color: filter-unwatched ? Theme.accent-bright : Theme.text-primary;
-                                font-size: 12px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                if filter-unwatched : CheckIcon {
+                                    icon-color: Theme.accent-bright;
+                                    width: 11px;
+                                    height: 11px;
+                                    y: 11px;
+                                }
+                                Text {
+                                    text: "Belum Ditonton";
+                                    color: filter-unwatched ? Theme.accent-bright : Theme.text-primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                             TouchArea { clicked => { root.toggle-unwatched-filter(); } }
                         }
@@ -953,11 +990,81 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if active-library-is-shows : ScrollView {
+                    // Library Quick-Switch Chips
+                    if root.libraries.length > 0 : ScrollView {
+                        height: 38px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Rectangle {
+                                height: 32px;
+                                min-width: 112px;
+                                border-radius: 16px;
+                                background: active-library-id == "" ? Theme.accent : Theme.bg-elevated;
+                                border-color: active-library-id == "" ? Theme.accent : Theme.border-subtle;
+                                border-width: 1px;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    Text {
+                                        text: "Semua Film";
+                                        color: active-library-id == "" ? Theme.accent-ink : Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea { clicked => { root.select-library("", "Semua Pustaka"); } }
+                            }
+                            for lib in root.libraries : Rectangle {
+                                height: 32px;
+                                min-width: 100px;
+                                border-radius: 16px;
+                                background: active-library-id == lib.id ? Theme.accent : Theme.bg-elevated;
+                                border-color: active-library-id == lib.id ? Theme.accent : Theme.border-subtle;
+                                border-width: 1px;
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    Text {
+                                        text: lib.name + " (" + lib.item-count + ")";
+                                        color: active-library-id == lib.id ? Theme.accent-ink : Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                TouchArea { clicked => { root.select-library(lib.id, lib.name); } }
+                            }
+                        }
+                    }
+
+                    if catalog-loading && ((active-library-is-shows && root.shows.length == 0) || (!active-library-is-shows && root.items.length == 0)) : Text {
+                        text: "Memuat isi pustaka dari server...";
+                        color: Theme.text-secondary;
+                        font-size: 13px;
+                    }
+
+                    if active-library-is-shows && !catalog-loading && root.shows.length == 0 : Text {
+                        text: "Belum ada Serial TV di pustaka ini.";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                    }
+
+                    if !active-library-is-shows && !catalog-loading && root.items.length == 0 : Text {
+                        text: "Belum ada film pada tampilan ini. Klik Sync di kiri bawah atau matikan filter Belum Ditonton.";
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                    }
+
+                    if active-library-is-shows : ListView {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 12px;
-                            for show in root.shows : Rectangle {
+                        for show in root.shows : Rectangle {
+                            height: 144px;
+                            background: transparent;
+
+                            Rectangle {
+                                y: 0px;
+                                width: parent.width;
                                 height: 132px;
                                 border-radius: Theme.radius-md;
                                 background: Theme.bg-card;
@@ -1039,11 +1146,14 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    if !active-library-is-shows : ScrollView {
+                    if !active-library-is-shows : ListView {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 10px;
-                            for item in root.items : MediaCard {
+                        for item in root.items : Rectangle {
+                            height: 132px;
+                            background: transparent;
+                            MediaCard {
+                                y: 0px;
+                                width: parent.width;
                                 height: 122px;
                                 item: item;
                                 open-clicked(id) => { root.open-item-detail(id); }
@@ -1093,37 +1203,55 @@ export component AppWindow inherits Window {
                         }
 
                         Rectangle {
-                            width: 118px;
+                            width: 126px;
                             height: 34px;
                             border-radius: Theme.radius-sm;
                             background: iptv-online-only ? #22c55e33 : Theme.bg-elevated;
                             border-color: iptv-online-only ? #22c55e : Theme.border-subtle;
                             border-width: 1px;
-                            Text {
-                                text: iptv-online-only ? "✓ Hanya Online" : "Hanya Online";
-                                color: iptv-online-only ? #4ade80 : Theme.text-primary;
-                                font-size: 12px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 5px;
+                                if iptv-online-only : CheckIcon {
+                                    icon-color: #4ade80;
+                                    width: 11px;
+                                    height: 11px;
+                                    y: 11px;
+                                }
+                                Text {
+                                    text: "Hanya Online";
+                                    color: iptv-online-only ? #4ade80 : Theme.text-primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                             TouchArea { clicked => { root.toggle-iptv-online-only(); } }
                         }
 
                         Rectangle {
-                            width: 146px;
+                            width: 150px;
                             height: 34px;
                             border-radius: Theme.radius-sm;
                             background: iptv-hide-offline ? Theme.accent-soft : Theme.bg-elevated;
                             border-color: iptv-hide-offline ? Theme.accent : Theme.border-subtle;
                             border-width: 1px;
-                            Text {
-                                text: iptv-hide-offline ? "✓ Sembunyi Offline" : "Sembunyi Offline";
-                                color: iptv-hide-offline ? Theme.accent-bright : Theme.text-primary;
-                                font-size: 12px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 5px;
+                                if iptv-hide-offline : CheckIcon {
+                                    icon-color: Theme.accent-bright;
+                                    width: 11px;
+                                    height: 11px;
+                                    y: 11px;
+                                }
+                                Text {
+                                    text: "Sembunyi Offline";
+                                    color: iptv-hide-offline ? Theme.accent-bright : Theme.text-primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                             TouchArea { clicked => { root.toggle-iptv-hide-offline(); } }
                         }
@@ -1266,11 +1394,15 @@ export component AppWindow inherits Window {
                         font-size: 13px;
                     }
 
-                    ScrollView {
+                    ListView {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 8px;
-                            for ch in root.iptv-channels : Rectangle {
+                        for ch in root.iptv-channels : Rectangle {
+                            height: ch.now-playing != "" ? 84px : 70px;
+                            background: transparent;
+
+                            Rectangle {
+                                y: 0px;
+                                width: parent.width;
                                 height: ch.now-playing != "" ? 76px : 62px;
                                 border-radius: Theme.radius-md;
                                 background: ch-ta.has-hover ? Theme.bg-elevated : Theme.bg-card;
@@ -1313,7 +1445,7 @@ export component AppWindow inherits Window {
                                             overflow: elide;
                                         }
                                         Text {
-                                            text: ch.country != "" ? (ch.category + " · " + ch.country) : ch.category;
+                                            text: ch.country != "" ? (ch.category + " | " + ch.country) : ch.category;
                                             color: Theme.text-secondary;
                                             font-size: 11px;
                                             overflow: elide;
@@ -1333,13 +1465,22 @@ export component AppWindow inherits Window {
                                         y: ch.now-playing != "" ? 22px : 15px;
                                         border-radius: 6px;
                                         background: Theme.play-white;
-                                        Text {
-                                            text: "▶ Putar";
-                                            color: Theme.play-white-ink;
-                                            font-size: 12px;
-                                            font-weight: 800;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        HorizontalLayout {
+                                            alignment: center;
+                                            spacing: 6px;
+                                            PlayIcon {
+                                                icon-color: Theme.play-white-ink;
+                                                width: 11px;
+                                                height: 11px;
+                                                y: 10px;
+                                            }
+                                            Text {
+                                                text: "Putar";
+                                                color: Theme.play-white-ink;
+                                                font-size: 12px;
+                                                font-weight: 800;
+                                                vertical-alignment: center;
+                                            }
                                         }
                                     }
                                 }
@@ -1347,28 +1488,28 @@ export component AppWindow inherits Window {
                                     clicked => { root.play-iptv-channel(ch.id); }
                                 }
                             }
-
-                            if root.iptv-loaded-count < root.iptv-total-count : Rectangle {
-                                height: 38px;
-                                border-radius: Theme.radius-sm;
-                                background: Theme.bg-elevated;
-                                border-color: Theme.border-subtle;
-                                border-width: 1px;
-                                Text {
-                                    text: iptv-loading ? "Memuat..." : ("Muat Lebih Banyak (" + root.iptv-loaded-count + " / " + root.iptv-total-count + ")");
-                                    color: Theme.accent-bright;
-                                    font-size: 12px;
-                                    font-weight: 700;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                                TouchArea { clicked => { root.iptv-load-more(); } }
-                            }
                         }
+                    }
+
+                    if root.iptv-loaded-count < root.iptv-total-count : Rectangle {
+                        height: 38px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-elevated;
+                        border-color: Theme.border-subtle;
+                        border-width: 1px;
+                        Text {
+                            text: iptv-loading ? "Memuat..." : ("Muat Lebih Banyak (" + root.iptv-loaded-count + " / " + root.iptv-total-count + ")");
+                            color: Theme.accent-bright;
+                            font-size: 12px;
+                            font-weight: 700;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea { clicked => { root.iptv-load-more(); } }
                     }
                 }
 
-                // ================= VIEW 3: ITEM DETAIL (NETFLIX × EMBY + CODEC INFO) =================
+                // ================= VIEW 3: ITEM DETAIL (NETFLIX / EMBY + CODEC INFO) =================
                 if view-mode == "item-detail" : ScrollView {
                     vertical-stretch: 1;
                     VerticalLayout {
@@ -1383,13 +1524,20 @@ export component AppWindow inherits Window {
                                 background: Theme.bg-elevated;
                                 border-color: Theme.border-subtle;
                                 border-width: 1px;
-                                Text {
-                                    text: "← Kembali";
-                                    color: Theme.text-primary;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 6px;
+                                    BackArrowIcon {
+                                        icon-color: Theme.text-primary;
+                                        y: 10px;
+                                    }
+                                    Text {
+                                        text: "Kembali";
+                                        color: Theme.text-primary;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                    }
                                 }
                                 TouchArea { clicked => { root.select-home(); } }
                             }
@@ -1469,7 +1617,7 @@ export component AppWindow inherits Window {
                                         if detail-item.audio-codec != "" : TechPill { label: detail-item.audio-codec; }
                                         if detail-item.container != "" : TechPill { label: detail-item.container; }
                                         if detail-item.duration-label != "" : TechPill { label: detail-item.duration-label; }
-                                        if detail-item.played : TechPill { label: "✓ Sudah Ditonton"; watched: true; }
+                                        if detail-item.played : TechPill { label: "Sudah Ditonton"; watched: true; }
                                     }
 
                                     Text {
@@ -1488,13 +1636,22 @@ export component AppWindow inherits Window {
                                             height: 44px;
                                             border-radius: Theme.radius-sm;
                                             background: Theme.play-white;
-                                            Text {
-                                                text: detail-item.has-resume ? "▶ Lanjutkan" : "▶ Putar Sekarang";
-                                                color: Theme.play-white-ink;
-                                                font-size: 14px;
-                                                font-weight: 800;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                spacing: 8px;
+                                                PlayIcon {
+                                                    icon-color: Theme.play-white-ink;
+                                                    width: 13px;
+                                                    height: 13px;
+                                                    y: 15px;
+                                                }
+                                                Text {
+                                                    text: detail-item.has-resume ? "Lanjutkan" : "Putar Sekarang";
+                                                    color: Theme.play-white-ink;
+                                                    font-size: 14px;
+                                                    font-weight: 800;
+                                                    vertical-alignment: center;
+                                                }
                                             }
                                             TouchArea { clicked => { root.play-item(detail-item.id, detail-item.has-resume); } }
                                         }
@@ -1518,19 +1675,28 @@ export component AppWindow inherits Window {
                                         }
 
                                         Rectangle {
-                                            width: 148px;
+                                            width: 156px;
                                             height: 44px;
                                             border-radius: Theme.radius-sm;
                                             background: Theme.bg-elevated;
                                             border-color: detail-item.played ? Theme.watched : Theme.border-subtle;
                                             border-width: 1px;
-                                            Text {
-                                                text: detail-item.played ? "✓ Sudah Ditonton" : "Tandai Selesai";
-                                                color: detail-item.played ? Theme.watched : Theme.text-primary;
-                                                font-size: 12px;
-                                                font-weight: 600;
-                                                horizontal-alignment: center;
-                                                vertical-alignment: center;
+                                            HorizontalLayout {
+                                                alignment: center;
+                                                spacing: 6px;
+                                                if detail-item.played : CheckIcon {
+                                                    icon-color: Theme.watched;
+                                                    width: 12px;
+                                                    height: 12px;
+                                                    y: 16px;
+                                                }
+                                                Text {
+                                                    text: detail-item.played ? "Sudah Ditonton" : "Tandai Selesai";
+                                                    color: detail-item.played ? Theme.watched : Theme.text-primary;
+                                                    font-size: 12px;
+                                                    font-weight: 600;
+                                                    vertical-alignment: center;
+                                                }
                                             }
                                             TouchArea { clicked => { root.toggle-item-watched(detail-item.id); } }
                                         }
@@ -1567,11 +1733,20 @@ export component AppWindow inherits Window {
                                 padding: 18px;
                                 spacing: 10px;
 
-                                Text {
-                                    text: "ℹ Info Codec, Media & Subtitle";
-                                    color: Theme.text-primary;
-                                    font-size: 15px;
-                                    font-weight: 700;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    InfoIcon {
+                                        icon-color: Theme.accent-bright;
+                                        y: 3px;
+                                    }
+                                    Text {
+                                        text: "Info Codec, Media & Subtitle";
+                                        color: Theme.text-primary;
+                                        font-size: 15px;
+                                        font-weight: 700;
+                                        vertical-alignment: center;
+                                    }
                                 }
 
                                 HorizontalLayout {
@@ -1587,7 +1762,7 @@ export component AppWindow inherits Window {
                                         horizontal-stretch: 1;
                                         spacing: 6px;
                                         Text { text: "Resolusi: " + (detail-item.res-badge != "" ? detail-item.res-badge : "Otomatis"); color: Theme.text-primary; font-size: 12px; }
-                                        Text { text: "Bitrate: " + detail-item.bitrate + " · Ukuran: " + detail-item.size-label; color: Theme.text-secondary; font-size: 12px; }
+                                        Text { text: "Bitrate: " + detail-item.bitrate + " | Ukuran: " + detail-item.size-label; color: Theme.text-secondary; font-size: 12px; }
                                         Text { text: "Subtitle: " + detail-item.subtitles-label; color: Theme.watched; font-size: 12px; }
                                     }
                                 }
@@ -1606,11 +1781,15 @@ export component AppWindow inherits Window {
                         font-size: 22px;
                         font-weight: 800;
                     }
-                    ScrollView {
+                    ListView {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 12px;
-                            for show in root.shows : Rectangle {
+                        for show in root.shows : Rectangle {
+                            height: 144px;
+                            background: transparent;
+
+                            Rectangle {
+                                y: 0px;
+                                width: parent.width;
                                 height: 132px;
                                 border-radius: Theme.radius-md;
                                 background: Theme.bg-card;
@@ -1701,19 +1880,26 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 12px;
                         Rectangle {
-                            width: 132px;
+                            width: 138px;
                             height: 34px;
                             border-radius: Theme.radius-sm;
                             background: Theme.bg-elevated;
                             border-color: Theme.border-subtle;
                             border-width: 1px;
-                            Text {
-                                text: "← Semua Serial";
-                                color: Theme.text-primary;
-                                font-size: 12px;
-                                font-weight: 600;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                BackArrowIcon {
+                                    icon-color: Theme.text-primary;
+                                    y: 10px;
+                                }
+                                Text {
+                                    text: "Semua Serial";
+                                    color: Theme.text-primary;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
                             }
                             TouchArea { clicked => { root.select-shows-view(); } }
                         }
@@ -1757,11 +1943,14 @@ export component AppWindow inherits Window {
                         }
                     }
 
-                    ScrollView {
+                    ListView {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 10px;
-                            for ep in root.items : MediaCard {
+                        for ep in root.items : Rectangle {
+                            height: 132px;
+                            background: transparent;
+                            MediaCard {
+                                y: 0px;
+                                width: parent.width;
                                 height: 122px;
                                 item: ep;
                                 open-clicked(id) => { root.open-item-detail(id); }
@@ -1790,11 +1979,14 @@ export component AppWindow inherits Window {
                         edited(q) => { root.search-changed(q); }
                     }
 
-                    ScrollView {
+                    ListView {
                         vertical-stretch: 1;
-                        VerticalLayout {
-                            spacing: 10px;
-                            for item in root.items : MediaCard {
+                        for item in root.items : Rectangle {
+                            height: 132px;
+                            background: transparent;
+                            MediaCard {
+                                y: 0px;
+                                width: parent.width;
                                 height: 122px;
                                 item: item;
                                 open-clicked(id) => { root.open-item-detail(id); }

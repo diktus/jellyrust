@@ -1,5 +1,6 @@
 import { Slider } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { PlayIcon, PauseIcon, InfoIcon, SubtitleIcon } from "icons.slint";
 
 export component PlayerBar inherits Rectangle {
     in property <bool> active: false;
@@ -43,7 +44,7 @@ export component PlayerBar inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: codec-summary != "" ? codec-summary : (stream-mode + " · Sub: " + subtitle-label);
+                text: codec-summary != "" ? codec-summary : (stream-mode + " | Sub: " + subtitle-label);
                 color: Theme.accent-bright;
                 font-size: 11px;
                 font-weight: 600;
@@ -61,17 +62,28 @@ export component PlayerBar inherits Rectangle {
                 spacing: 8px;
 
                 Rectangle {
-                    width: 88px;
+                    width: 96px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.play-white;
-                    Text {
-                        text: is-playing ? "⏸ Pause" : "▶ Putar";
-                        color: Theme.play-white-ink;
-                        font-size: 12px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        if is-playing : PauseIcon {
+                            icon-color: Theme.play-white-ink;
+                            y: 9px;
+                        }
+                        if !is-playing : PlayIcon {
+                            icon-color: Theme.play-white-ink;
+                            y: 9px;
+                        }
+                        Text {
+                            text: is-playing ? "Pause" : "Putar";
+                            color: Theme.play-white-ink;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
                     }
                     TouchArea { clicked => { root.toggle-play(); } }
                 }
@@ -83,13 +95,20 @@ export component PlayerBar inherits Rectangle {
                     background: Theme.accent-soft;
                     border-color: Theme.accent;
                     border-width: 1px;
-                    Text {
-                        text: "ℹ Codec";
-                        color: Theme.accent-bright;
-                        font-size: 12px;
-                        font-weight: 700;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        InfoIcon {
+                            icon-color: Theme.accent-bright;
+                            y: 8px;
+                        }
+                        Text {
+                            text: "Codec";
+                            color: Theme.accent-bright;
+                            font-size: 12px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                        }
                     }
                     TouchArea { clicked => { root.open-codec-info(); } }
                 }
@@ -112,19 +131,29 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 108px;
+                    width: 132px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.bg-elevated;
                     border-color: Theme.border-subtle;
                     border-width: 1px;
-                    Text {
-                        text: "Sub: " + subtitle-label;
-                        color: Theme.text-primary;
-                        font-size: 11px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                        overflow: elide;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        alignment: center;
+                        spacing: 6px;
+                        SubtitleIcon {
+                            icon-color: Theme.text-primary;
+                            y: 8px;
+                        }
+                        Text {
+                            text: subtitle-label;
+                            color: Theme.text-primary;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     }
                     TouchArea { clicked => { root.cycle-subtitle(); } }
                 }
