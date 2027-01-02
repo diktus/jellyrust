@@ -10,6 +10,7 @@ pub mod routes;
 pub mod scanner;
 pub mod scheduler;
 pub mod state;
+pub mod vault;
 
 use std::sync::Arc;
 
@@ -23,6 +24,7 @@ use crate::{
     media::{artwork::PublicArtworkFetcher, check_binary_available},
     scheduler::ScanScheduler,
     state::AppState,
+    vault::VaultService,
 };
 
 #[cfg(feature = "transcoding")]
@@ -55,6 +57,7 @@ pub async fn build_app(config: ServerConfig) -> AppResult<(Router, AppState)> {
     ));
 
     let gdrive = Arc::new(GoogleDriveService::init(pool.clone()).await?);
+    let vault = Arc::new(VaultService::init(pool.clone()).await?);
     let scheduler = Arc::new(
         ScanScheduler::init(
             pool.clone(),
@@ -73,6 +76,7 @@ pub async fn build_app(config: ServerConfig) -> AppResult<(Router, AppState)> {
         transcode,
         artwork,
         gdrive,
+        vault,
         scheduler,
         stream_semaphore,
         ffmpeg_available,

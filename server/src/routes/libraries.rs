@@ -165,6 +165,7 @@ pub async fn scan_library_route(
         gdrive::scanner::scan_gdrive_library(
             &state.pool,
             &state.gdrive,
+            &state.vault,
             &state.artwork,
             &id,
             lib_kind,

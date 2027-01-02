@@ -2854,6 +2854,7 @@
         <div class="admin-tabs" role="tablist" aria-label="Menu Administrasi">
           <button type="button" class="season-tab" role="tab" data-adm-tab="libraries" aria-selected="${initialTab === "libraries"}">Perpustakaan</button>
           <button type="button" class="season-tab" role="tab" data-adm-tab="gdrive" aria-selected="${initialTab === "gdrive"}">Google Drive Native</button>
+          <button type="button" class="season-tab" role="tab" data-adm-tab="vault" aria-selected="${initialTab === "vault"}">🔒 Enkripsi Vault</button>
           <button type="button" class="season-tab" role="tab" data-adm-tab="users" aria-selected="${initialTab === "users"}">Kelola Pengguna</button>
           <button type="button" class="season-tab" role="tab" data-adm-tab="tmdb" aria-selected="${initialTab === "tmdb"}">TMDB &amp; .nfo</button>
           <button type="button" class="season-tab" role="tab" data-adm-tab="logs" aria-selected="${initialTab === "logs"}">Debug Log</button>
@@ -2971,14 +2972,14 @@
               <h2>Status Google Drive Native (Tanpa rclone)</h2>
               <span id="adm-gd-badge" class="pill">Memeriksa...</span>
             </div>
-            <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (0 cache disk, hemat RAM 1GB STB).</p>
+            <p>Direct Play HTTP 206 Range passthrough langsung dari Google Drive API v3 (0 cache disk, hemat RAM 1GB STB). Mendukung izin baca+tulis untuk fitur <strong>Enkripsi Vault</strong>.</p>
             <div class="row">
               <button id="adm-gd-verify" class="btn btn-secondary btn-sm">Tes Koneksi</button>
               <button id="adm-gd-root" class="btn btn-secondary btn-sm">Jelajahi Folder Drive</button>
               <button id="adm-gd-disconnect" class="btn btn-danger btn-sm">Putuskan</button>
             </div>
             <details style="margin-top:.2rem;">
-              <summary style="cursor:pointer; font-size:.86rem; font-weight:600; color:var(--accent-hover);">Ubah Kredensial OAuth2 / Service Account</summary>
+              <summary style="cursor:pointer; font-size:.86rem; font-weight:600; color:var(--accent-hover);">Ubah / Re-Authorize Kredensial OAuth2 / Service Account</summary>
               <div style="display:grid; gap:.75rem; margin-top:.75rem;">
                 <select id="adm-gd-mode" class="select" aria-label="Mode Autentikasi Google Drive">
                   <option value="oauth2">OAuth2 (Google Drive Pribadi)</option>
@@ -2988,7 +2989,7 @@
                   <input id="adm-gd-cid" class="input" placeholder="Google OAuth Client ID (*.apps.googleusercontent.com)" />
                   <input id="adm-gd-csec" class="input" type="password" placeholder="Google OAuth Client Secret" />
                   <div class="row">
-                    <button type="button" id="adm-gd-authurl" class="btn btn-secondary btn-sm">1) Buat Link Otorisasi Google</button>
+                    <button type="button" id="adm-gd-authurl" class="btn btn-secondary btn-sm">1) Buat Link Otorisasi Google (Baca+Tulis)</button>
                     <span id="adm-gd-authlink" style="font-size:.82rem;"></span>
                   </div>
                   <input id="adm-gd-code" class="input" placeholder="Tempel Authorization Code (?code=...) atau kosongkan jika pakai Refresh Token" />
@@ -3006,6 +3007,110 @@
             </details>
             <div id="adm-gd-msg" class="status-text"></div>
             <ul id="adm-gd-folders" class="item-list" hidden></ul>
+          </section>
+
+          <section class="panel-card" id="adm-pane-vault" ${initialTab !== "vault" ? "hidden" : ""}>
+            <div class="row" style="justify-content:space-between; flex-wrap:wrap; gap:.5rem;">
+              <h2>🔒 Native Encryption Vault + Auto-Encrypt + Recovery Code</h2>
+              <span id="adm-vault-badge" class="pill">Memeriksa...</span>
+            </div>
+            <p style="margin:0; font-size:.85rem; color:var(--ink-secondary);">
+              Enkripsi isi film (<strong>AES-256-CTR</strong>, O(1) HTTP 206 seeking instan, 0 cache disk) &amp; acak nama file (<strong>AES-256-GCM</strong> <code>jrv1_...</code>) langsung melalui Google Drive Native API tanpa <code>rclone mount</code>. Metadata, poster TMDB, subtitle, dan judul asli tetap tampil penuh di aplikasi.
+            </p>
+
+            <div id="adm-vault-reauth-warn" hidden style="padding:.75rem .9rem; border-radius:10px; background:rgba(245,158,11,.14); border:1px solid rgba(245,158,11,.45); display:grid; gap:.45rem;">
+              <strong style="color:#fbbf24; font-size:.88rem;">⚠️ Izin Tulis Google Drive Diperlukan</strong>
+              <span style="font-size:.82rem; color:var(--ink-primary);">Token Google Drive lama masih memakai izin <code>drive.readonly</code>. Untuk mengenkripsi &amp; mengunggah file terenkripsi ke Drive, lakukan Re-Authorize sekali di tab <strong>Google Drive Native</strong> (izin baru otomatis baca+tulis).</span>
+              <div>
+                <button type="button" id="adm-vault-goto-gd" class="btn btn-secondary btn-sm">Buka Tab Google Drive → Re-Authorize</button>
+              </div>
+            </div>
+
+            <div id="adm-vault-setup" style="display:grid; gap:.85rem; margin-top:.35rem;">
+              <div style="padding:.85rem; border-radius:12px; background:rgba(255,255,255,.04); border:1px solid var(--border); display:grid; gap:.55rem;">
+                <h3 style="margin:0; font-size:.96rem;">Opsi 1 — Buat Encryption Vault Baru</h3>
+                <p style="margin:0; font-size:.82rem; color:var(--ink-muted);">Membuat kunci acak 256-bit dan menghasilkan <strong>Recovery Code</strong> (<code>JRV1-XXXX-...</code>) untuk backup &amp; migrasi VPS.</p>
+                <div>
+                  <button type="button" id="adm-vault-create" class="btn btn-primary">🔐 Buat Encryption Vault Baru</button>
+                </div>
+              </div>
+              <form id="adm-vault-restore-form" style="padding:.85rem; border-radius:12px; background:rgba(255,255,255,.04); border:1px solid var(--border); display:grid; gap:.55rem;">
+                <h3 style="margin:0; font-size:.96rem;">Opsi 2 — Pulihkan dari Recovery Code (Migrasi VPS Baru)</h3>
+                <p style="margin:0; font-size:.82rem; color:var(--ink-muted);">Sudah punya Recovery Code dari server sebelumnya? Tempel di bawah agar seluruh film terenkripsi di Google Drive langsung terbaca nama aslinya &amp; bisa diputar lagi.</p>
+                <input id="adm-vault-restore-input" class="input" placeholder="Tempel Recovery Code (JRV1-XXXX-XXXX-...)" style="font-family:ui-monospace,monospace;" required />
+                <div>
+                  <button type="submit" class="btn btn-secondary btn-sm">Pulihkan Vault dengan Recovery Code</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="adm-vault-active" hidden style="display:grid; gap:.9rem; margin-top:.25rem;">
+              <div class="row" style="flex-wrap:wrap; gap:.55rem; align-items:center;">
+                <span id="adm-vault-fp" class="pill accent">Fingerprint: -</span>
+                <span id="adm-vault-counts" class="pill ok">0 terenkripsi · 0 polos</span>
+                <button type="button" id="adm-vault-show-rc" class="btn btn-secondary btn-sm">🔑 Lihat / Backup Recovery Code</button>
+                <button type="button" id="adm-vault-refresh" class="btn btn-ghost btn-sm">↻ Refresh Status</button>
+              </div>
+
+              <div id="adm-vault-rc-box" hidden style="padding:.85rem; border-radius:12px; background:rgba(0,164,220,.10); border:1px solid rgba(0,164,220,.45); display:grid; gap:.55rem;">
+                <div class="row" style="justify-content:space-between; flex-wrap:wrap; gap:.4rem;">
+                  <strong style="color:var(--accent-bright); font-size:.9rem;">🔑 Recovery Code (Simpan di tempat aman — jangan sampai hilang!)</strong>
+                  <button type="button" id="adm-vault-rc-hide" class="btn btn-ghost btn-sm" style="padding:.2rem .5rem;">Sembunyikan</button>
+                </div>
+                <textarea id="adm-vault-rc-text" class="textarea" readonly style="min-height:66px; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.82rem; font-weight:700; color:#7dd3fc; background:#090d14;"></textarea>
+                <div class="row" style="flex-wrap:wrap; gap:.45rem;">
+                  <button type="button" id="adm-vault-rc-copy" class="btn btn-primary btn-sm">📋 Salin Recovery Code</button>
+                  <button type="button" id="adm-vault-rc-dl" class="btn btn-secondary btn-sm">⬇ Unduh Backup .JSON</button>
+                </div>
+                <div style="font-size:.77rem; color:var(--ink-muted);">
+                  Dekripsi darurat offline (kembali ke filename &amp; video asli): <code id="adm-vault-cli-hint">jellyrust-server decrypt --key "..." --input &lt;file&gt; --output ./</code>
+                </div>
+              </div>
+
+              <div id="adm-vault-progress-card" style="padding:.85rem; border-radius:12px; background:rgba(255,255,255,.04); border:1px solid var(--border); display:grid; gap:.55rem;">
+                <div class="row" style="justify-content:space-between; flex-wrap:wrap; gap:.4rem;">
+                  <strong style="font-size:.92rem;">Antrean &amp; Progres Auto-Encrypt (Streaming 4 MiB · 0 Disk)</strong>
+                  <div class="row" style="gap:.4rem;">
+                    <span id="adm-vault-qbadge" class="pill">Idle</span>
+                    <button type="button" id="adm-vault-cancel-q" class="btn btn-danger btn-sm" hidden>Hapus Antrean</button>
+                  </div>
+                </div>
+                <div id="adm-vault-cur-label" style="font-size:.82rem; color:var(--ink-secondary);">Tidak ada file yang sedang dienkripsi saat ini.</div>
+                <div style="height:8px; width:100%; background:rgba(255,255,255,.08); border-radius:99px; overflow:hidden;">
+                  <div id="adm-vault-bar" style="height:100%; width:0%; background:linear-gradient(90deg,#00a4dc,#38bdf8); transition:width .35s ease;"></div>
+                </div>
+                <div id="adm-vault-err" style="font-size:.8rem; color:var(--danger);" hidden></div>
+                <ul id="adm-vault-events" class="item-list" style="margin-top:.2rem;"></ul>
+              </div>
+
+              <form id="adm-vault-cfg-form" style="display:grid; gap:.7rem; padding:.85rem; border-radius:12px; background:rgba(255,255,255,.03); border:1px solid var(--border);">
+                <h3 style="margin:0; font-size:.95rem;">Pengaturan Auto-Encrypt Library Google Drive</h3>
+                <p style="margin:0; font-size:.8rem; color:var(--ink-muted);">
+                  Jika Auto-Encrypt aktif pada sebuah library, file video baru yang Anda pindahkan/upload ke folder Google Drive library tersebut akan otomatis dienkripsi di latar belakang setiap Auto-Scan berjalan.
+                </p>
+                <div id="adm-vault-lib-rows" style="display:grid; gap:.45rem;"></div>
+                <label class="row" style="gap:.45rem; cursor:pointer; font-size:.86rem;">
+                  <input id="adm-vault-enc-names" type="checkbox" checked />
+                  <span>Enkripsi &amp; acak nama file di Google Drive (<code>jrv1_...</code>, otomatis didekripsi kembali ke nama asli)</span>
+                </label>
+                <label class="row" style="gap:.45rem; cursor:pointer; font-size:.86rem;">
+                  <input id="adm-vault-enc-subs" type="checkbox" checked />
+                  <span>Ikut enkripsi file subtitle eksternal (<code>.srt</code> / <code>.vtt</code>)</span>
+                </label>
+                <div class="row" style="flex-wrap:wrap; gap:.55rem; align-items:center;">
+                  <label for="adm-vault-orig-action" style="font-size:.84rem; color:var(--ink-secondary);">File asli setelah terenkripsi 100%:</label>
+                  <select id="adm-vault-orig-action" class="select" style="width:auto; min-width:240px;">
+                    <option value="trash">Pindah ke Trash Google Drive (Aman 30 hari)</option>
+                    <option value="delete">Hapus Permanen (Langsung bebaskan kuota)</option>
+                  </select>
+                </div>
+                <div class="row" style="flex-wrap:wrap; gap:.55rem;">
+                  <button type="submit" class="btn btn-primary btn-sm">Simpan Pengaturan Vault</button>
+                </div>
+              </form>
+            </div>
+
+            <div id="adm-vault-msg" class="status-text"></div>
           </section>
 
           <section class="panel-card" id="adm-pane-users" ${initialTab !== "users" ? "hidden" : ""}>
@@ -3068,11 +3173,12 @@
               <span id="adm-logs-badge" class="pill accent">Memuat...</span>
             </div>
             <p style="margin:0; font-size:.84rem; color:var(--ink-secondary);">
-              Merekam aktivitas proxy IPTV, status HTTP upstream, error <code>hls.js</code>, event <code>&lt;video&gt;</code>, dan error JavaScript browser Android secara real-time. Klik <strong>Salin Log</strong> lalu tempelkan ke chat untuk dianalisis.
+              Merekam aktivitas proxy IPTV, Encryption Vault, status HTTP upstream, error <code>hls.js</code>, event <code>&lt;video&gt;</code>, dan error JavaScript browser Android secara real-time. Klik <strong>Salin Log</strong> lalu tempelkan ke chat untuk dianalisis.
             </p>
             <div class="row" style="flex-wrap:wrap; gap:.5rem; align-items:center;">
               <select id="adm-logs-filter" class="select" style="width:auto; min-width:165px;" aria-label="Filter Sumber Log">
                 <option value="all">Semua Sumber</option>
+                <option value="vault">Encryption Vault</option>
                 <option value="iptv">IPTV Proxy (Server)</option>
                 <option value="browser">Browser Player</option>
                 <option value="server">Server Umum</option>
@@ -3096,12 +3202,15 @@
         stage.querySelectorAll("[data-adm-tab]").forEach((b) => {
           b.setAttribute("aria-selected", String(b.dataset.admTab === tab));
         });
-        ["libraries", "gdrive", "users", "tmdb", "logs"].forEach((t) => {
+        ["libraries", "gdrive", "vault", "users", "tmdb", "logs"].forEach((t) => {
           const pane = $(`adm-pane-${t}`);
           if (pane) pane.hidden = t !== tab;
         });
         if (tab === "logs" && typeof loadDebugLogs === "function") {
           loadDebugLogs();
+        }
+        if (tab === "vault" && typeof loadVaultStatus === "function") {
+          loadVaultStatus();
         }
       };
 
@@ -3755,7 +3864,297 @@
         }
       };
 
+      // ================= NATIVE ENCRYPTION VAULT CONTROLLER =================
+      let vaultPollTimer = null;
+      let latestRecoveryPayload = null;
+
+      function stopVaultPoll() {
+        if (vaultPollTimer) {
+          clearInterval(vaultPollTimer);
+          vaultPollTimer = null;
+        }
+      }
+
+      function showRecoveryBox(rc, fp, createdAt) {
+        latestRecoveryPayload = {
+          product: "JellyRust Native Encryption Vault",
+          format: "JRV1 (AES-256-CTR + AES-256-GCM SIV Filename)",
+          key_fingerprint: fp,
+          created_at: createdAt || new Date().toISOString(),
+          recovery_code: rc,
+          cli_decrypt_example: `jellyrust-server decrypt --key "${rc}" --input <file_terenkripsi> --output ./`,
+        };
+        const box = $("adm-vault-rc-box");
+        const txt = $("adm-vault-rc-text");
+        const cli = $("adm-vault-cli-hint");
+        if (box && txt) {
+          txt.value = rc;
+          box.hidden = false;
+        }
+        if (cli) {
+          cli.textContent = latestRecoveryPayload.cli_decrypt_example;
+        }
+      }
+
+      function paintVaultStatus(st) {
+        const badge = $("adm-vault-badge");
+        const setupEl = $("adm-vault-setup");
+        const activeEl = $("adm-vault-active");
+        const reauthWarn = $("adm-vault-reauth-warn");
+        if (!badge || !setupEl || !activeEl) return;
+
+        if (!st.initialized) {
+          badge.textContent = "Belum Aktif";
+          badge.className = "pill";
+          setupEl.hidden = false;
+          activeEl.hidden = true;
+          if (reauthWarn) reauthWarn.hidden = true;
+          stopVaultPoll();
+          return;
+        }
+
+        badge.textContent = st.enabled ? "Aktif (AES-256-CTR)" : "Dekripsi Saja";
+        badge.className = st.enabled ? "pill ok" : "pill accent";
+        setupEl.hidden = true;
+        activeEl.hidden = false;
+
+        $("adm-vault-fp").textContent = `Fingerprint: ${st.key_fingerprint || "-"}`;
+        $("adm-vault-counts").textContent = `${st.encrypted_items_count || 0} terenkripsi · ${st.plaintext_gdrive_items_count || 0} polos (Drive)`;
+        $("adm-vault-enc-names").checked = st.encrypt_filenames !== false;
+        $("adm-vault-enc-subs").checked = st.encrypt_sidecars !== false;
+        $("adm-vault-orig-action").value = st.original_file_action === "delete" ? "delete" : "trash";
+
+        const autoSet = new Set(st.auto_encrypt_library_ids || []);
+        const libRows = $("adm-vault-lib-rows");
+        if (libRows) {
+          const gdLibs = (state.libraries || []).filter((l) => (l.path || "").startsWith("gdrive://"));
+          if (!gdLibs.length) {
+            libRows.innerHTML = `<div style="font-size:.82rem; color:var(--ink-muted);">Belum ada library Google Drive. Tambahkan library Google Drive di tab <strong>Perpustakaan</strong> terlebih dahulu.</div>`;
+          } else {
+            libRows.innerHTML = "";
+            gdLibs.forEach((lib) => {
+              const row = document.createElement("div");
+              row.className = "row";
+              row.style.cssText = "justify-content:space-between; flex-wrap:wrap; gap:.5rem; padding:.5rem .65rem; border-radius:9px; background:rgba(255,255,255,.04); border:1px solid var(--border);";
+              row.innerHTML = `
+                <label class="row" style="gap:.45rem; cursor:pointer; font-size:.85rem;">
+                  <input type="checkbox" data-vault-lib-id="${esc(lib.id)}" ${autoSet.has(lib.id) ? "checked" : ""} />
+                  <span><strong>${esc(lib.name)}</strong> <span style="color:var(--ink-muted);">(${esc(lib.kind)} · ${lib.item_count} item)</span></span>
+                </label>
+                <button type="button" class="btn btn-secondary btn-sm" data-vault-encrypt-now="${esc(lib.id)}">🔒 Enkripsi Sekarang</button>
+              `;
+              const btnNow = row.querySelector("[data-vault-encrypt-now]");
+              btnNow.onclick = async () => {
+                btnNow.disabled = true;
+                btnNow.textContent = "Menyiapkan...";
+                try {
+                  const res = await api(`/Admin/Vault/EncryptLibrary/${encodeURIComponent(lib.id)}`, { method: "POST" });
+                  $("adm-vault-msg").textContent = res.queued > 0
+                    ? `${res.queued} file polos dari '${lib.name}' masuk antrean enkripsi background.`
+                    : `Semua file di '${lib.name}' sudah terenkripsi (0 file polos tersisa).`;
+                  showToast($("adm-vault-msg").textContent);
+                  paintVaultStatus(res.status);
+                } catch (err) {
+                  $("adm-vault-msg").textContent = `Gagal memulai enkripsi: ${err.message}`;
+                } finally {
+                  btnNow.disabled = false;
+                  btnNow.textContent = "🔒 Enkripsi Sekarang";
+                }
+              };
+              libRows.appendChild(row);
+            });
+          }
+        }
+
+        const p = st.progress || {};
+        if (reauthWarn) reauthWarn.hidden = !p.needs_write_reauth;
+
+        const qBadge = $("adm-vault-qbadge");
+        const curLabel = $("adm-vault-cur-label");
+        const bar = $("adm-vault-bar");
+        const errEl = $("adm-vault-err");
+        const cancelBtn = $("adm-vault-cancel-q");
+
+        const total = Number(p.bytes_total || 0);
+        const done = Number(p.bytes_done || 0);
+        const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+
+        if (p.is_running) {
+          qBadge.textContent = `Mengenkripsi (${pct}%) · Antre: ${p.queued_count || 0}`;
+          qBadge.className = "pill accent";
+          curLabel.textContent = `Sedang mengenkripsi: ${p.current_title || p.current_filename || "..."} — ${fmtBytes(done)} / ${fmtBytes(total)} (${pct}%)`;
+          bar.style.width = `${pct}%`;
+        } else if ((p.queued_count || 0) > 0) {
+          qBadge.textContent = `Antre: ${p.queued_count}`;
+          qBadge.className = "pill accent";
+          curLabel.textContent = `Menyiapkan file berikutnya (${p.queued_count} file dalam antrean)...`;
+          bar.style.width = "0%";
+        } else {
+          qBadge.textContent = `Idle · Selesai: ${p.completed_count || 0}`;
+          qBadge.className = "pill ok";
+          curLabel.textContent = "Tidak ada file yang sedang dienkripsi saat ini. File baru di library Auto-Encrypt akan otomatis masuk antrean saat Auto-Scan.";
+          bar.style.width = "0%";
+        }
+        if (cancelBtn) cancelBtn.hidden = !(p.queued_count > 0);
+
+        if (p.last_error) {
+          errEl.textContent = `Error terakhir: ${p.last_error}`;
+          errEl.hidden = false;
+        } else {
+          errEl.hidden = true;
+        }
+
+        const evUl = $("adm-vault-events");
+        if (evUl) {
+          const evs = p.recent_events || [];
+          evUl.innerHTML = evs.length
+            ? evs.slice(0, 8).map((ev) => {
+                const ts = new Date(ev.timestamp).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+                const pill = ev.status === "ok" ? `<span class="pill ok">OK</span>` : `<span class="pill" style="color:var(--danger);">ERR</span>`;
+                return `<li><span>${pill} <strong>${esc(ev.item_title)}</strong> — ${esc(ev.message)}</span><span style="font-size:.75rem; color:var(--ink-muted);">${ts}</span></li>`;
+              }).join("")
+            : `<li style="color:var(--ink-muted); font-size:.8rem;">Belum ada riwayat proses enkripsi pada sesi ini.</li>`;
+        }
+
+        // Auto-poll live progress every 2.5s while background worker is active
+        if ((p.is_running || (p.queued_count || 0) > 0) && state.view.type === "admin" && state.view.tab === "vault") {
+          if (!vaultPollTimer) {
+            vaultPollTimer = setInterval(() => {
+              if (state.view.type !== "admin" || state.view.tab !== "vault" || !$("adm-pane-vault")) {
+                stopVaultPoll();
+                return;
+              }
+              loadVaultStatus(true);
+            }, 2500);
+          }
+        } else {
+          stopVaultPoll();
+        }
+      }
+
+      async function loadVaultStatus(silent = false) {
+        try {
+          const st = await api("/Admin/Vault");
+          paintVaultStatus(st);
+        } catch (err) {
+          if (!silent && $("adm-vault-badge")) {
+            $("adm-vault-badge").textContent = "Error";
+            $("adm-vault-msg").textContent = `Gagal memuat status Vault: ${err.message}`;
+          }
+        }
+      }
+
+      $("adm-vault-goto-gd").onclick = () => switchAdminTab("gdrive");
+      $("adm-vault-refresh").onclick = () => loadVaultStatus(false);
+
+      $("adm-vault-create").onclick = async () => {
+        const btn = $("adm-vault-create");
+        btn.disabled = true;
+        btn.textContent = "Membuat Vault...";
+        $("adm-vault-msg").textContent = "";
+        try {
+          const res = await api("/Admin/Vault/Init", { method: "POST", body: JSON.stringify({ force: false }) });
+          paintVaultStatus(res.status);
+          showRecoveryBox(res.recovery_code, res.key_fingerprint, res.created_at);
+          $("adm-vault-msg").textContent = "Encryption Vault berhasil dibuat! WAJIB simpan Recovery Code Anda sebelum mengenkripsi film.";
+          showToast("Encryption Vault aktif — segera simpan Recovery Code!");
+        } catch (err) {
+          $("adm-vault-msg").textContent = `Gagal membuat Vault: ${err.message}`;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = "🔐 Buat Encryption Vault Baru";
+        }
+      };
+
+      $("adm-vault-restore-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const code = $("adm-vault-restore-input").value.trim();
+        if (!code) return;
+        $("adm-vault-msg").textContent = "Memverifikasi checksum Recovery Code...";
+        try {
+          const st = await api("/Admin/Vault/Restore", {
+            method: "POST",
+            body: JSON.stringify({ recovery_code: code }),
+          });
+          $("adm-vault-restore-input").value = "";
+          paintVaultStatus(st);
+          $("adm-vault-msg").textContent = `Vault berhasil dipulihkan (Fingerprint: ${st.key_fingerprint})! Silakan jalankan Scan library agar nama & film terenkripsi langsung muncul.`;
+          showToast("Vault berhasil dipulihkan dari Recovery Code!");
+        } catch (err) {
+          $("adm-vault-msg").textContent = `Gagal memulihkan Vault: ${err.message}`;
+        }
+      };
+
+      $("adm-vault-show-rc").onclick = async () => {
+        try {
+          const res = await api("/Admin/Vault/RecoveryCode");
+          showRecoveryBox(res.recovery_code, res.key_fingerprint, res.created_at);
+        } catch (err) {
+          $("adm-vault-msg").textContent = `Gagal mengambil Recovery Code: ${err.message}`;
+        }
+      };
+
+      $("adm-vault-rc-hide").onclick = () => {
+        $("adm-vault-rc-box").hidden = true;
+      };
+
+      $("adm-vault-rc-copy").onclick = async () => {
+        const text = $("adm-vault-rc-text").value || "";
+        const ok = await copyTextSafe(text);
+        showToast(ok ? "Recovery Code disalin ke clipboard!" : "Pilih teks lalu salin manual.");
+      };
+
+      $("adm-vault-rc-dl").onclick = () => {
+        if (!latestRecoveryPayload) return;
+        const blob = new Blob([JSON.stringify(latestRecoveryPayload, null, 2)], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `jellyrust-vault-recovery-${(latestRecoveryPayload.key_fingerprint || "backup").toLowerCase()}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast("File backup Recovery Code (.json) berhasil diunduh!");
+      };
+
+      $("adm-vault-cancel-q").onclick = async () => {
+        try {
+          const res = await api("/Admin/Vault/CancelQueue", { method: "POST" });
+          paintVaultStatus(res.status);
+          showToast(`${res.cleared} file dalam antrean dibatalkan.`);
+        } catch (err) {
+          $("adm-vault-msg").textContent = `Gagal membatalkan antrean: ${err.message}`;
+        }
+      };
+
+      $("adm-vault-cfg-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const selectedLibs = Array.from(document.querySelectorAll("[data-vault-lib-id]"))
+          .filter((el) => el.checked)
+          .map((el) => el.dataset.vaultLibId);
+        $("adm-vault-msg").textContent = "Menyimpan pengaturan Vault...";
+        try {
+          const st = await api("/Admin/Vault/Config", {
+            method: "PUT",
+            body: JSON.stringify({
+              enabled: true,
+              auto_encrypt_library_ids: selectedLibs,
+              encrypt_filenames: $("adm-vault-enc-names").checked,
+              encrypt_sidecars: $("adm-vault-enc-subs").checked,
+              original_file_action: $("adm-vault-orig-action").value,
+            }),
+          });
+          paintVaultStatus(st);
+          $("adm-vault-msg").textContent = `Pengaturan Vault disimpan (${selectedLibs.length} library Auto-Encrypt aktif).`;
+          showToast("Pengaturan Encryption Vault disimpan!");
+        } catch (err) {
+          $("adm-vault-msg").textContent = `Gagal menyimpan pengaturan: ${err.message}`;
+        }
+      };
+
       loadGd(false);
+      loadVaultStatus(true);
       loadTmdb();
       loadUsers();
       loadScheduler();

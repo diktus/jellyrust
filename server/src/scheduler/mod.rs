@@ -370,6 +370,7 @@ impl ScanScheduler {
                     match gdrive::scanner::scan_gdrive_library(
                         &self.pool,
                         &state.gdrive,
+                        &state.vault,
                         &state.artwork,
                         lib_id,
                         *lib_kind,

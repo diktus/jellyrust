@@ -16,7 +16,7 @@ use crate::error::{AppError, AppResult};
 pub const GDRIVE_PREFIX: &str = "gdrive://";
 pub const GDRIVE_FOLDER_MIME: &str = "application/vnd.google-apps.folder";
 const GDRIVE_META_KEY: &str = "gdrive_credentials_json";
-const GDRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive.readonly";
+const GDRIVE_SCOPE: &str = "https://www.googleapis.com/auth/drive";
 
 /// Normalizes either `gdrive://<folder_id>` or a Google Drive folder URL
 /// (`https://drive.google.com/drive/folders/<id>?...`) into `<folder_id>`.
@@ -128,10 +128,19 @@ pub struct DriveFile {
     #[serde(rename = "mimeType")]
     pub mime_type: String,
     pub size: Option<String>,
+    #[serde(default)]
+    pub parents: Option<Vec<String>>,
     #[serde(rename = "videoMediaMetadata")]
     pub video_media_metadata: Option<DriveVideoMetadata>,
     #[serde(rename = "thumbnailLink")]
     pub thumbnail_link: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DriveUploadedFile {
+    pub id: String,
+    pub name: Option<String>,
+    pub size: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -305,7 +314,7 @@ impl GoogleDriveService {
     }
 
     pub fn build_oauth_consent_url(client_id: &str, redirect_uri: &str) -> String {
-        let encoded_scope = "https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive.readonly";
+        let encoded_scope = "https%3A%2F%2Fwww.googleapis.com%2Fauth%2Fdrive";
         let encoded_redirect = url_encode_component(redirect_uri);
         let encoded_client = url_encode_component(client_id.trim());
         format!(
@@ -543,7 +552,7 @@ impl GoogleDriveService {
                     ("includeItemsFromAllDrives", "true"),
                     (
                         "fields",
-                        "nextPageToken,files(id,name,mimeType,size,videoMediaMetadata,thumbnailLink)",
+                        "nextPageToken,files(id,name,mimeType,size,parents,videoMediaMetadata,thumbnailLink)",
                     ),
                 ]);
 
@@ -805,6 +814,304 @@ impl GoogleDriveService {
         let final_token = new_start.unwrap_or(cursor);
         Ok((has_relevant, final_token))
     }
+
+    pub async fn get_file_metadata(&self, file_id: &str) -> AppResult<DriveFile> {
+        let token = self.get_access_token().await?;
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?supportsAllDrives=true&fields=id,name,mimeType,size,parents,videoMediaMetadata,thumbnailLink"
+        );
+        let resp = self
+            .http
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::ServiceUnavailable(format!("Google Drive metadata fetch failed: {e}"))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(AppError::BadRequest(format!(
+                "Google Drive files.get '{file_id}' failed ({status}): {text}"
+            )));
+        }
+
+        resp.json::<DriveFile>()
+            .await
+            .map_err(|e| AppError::Internal(format!("Invalid Drive file metadata JSON: {e}")))
+    }
+
+    pub async fn open_media_stream(
+        &self,
+        file_id: &str,
+        range_header: Option<&str>,
+    ) -> AppResult<reqwest::Response> {
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?alt=media&supportsAllDrives=true"
+        );
+
+        let mut attempt = 0;
+        let resp = loop {
+            let token = self.get_access_token().await?;
+            let mut req = self.http.get(&url).bearer_auth(&token);
+            if let Some(range) = range_header {
+                req = req.header(reqwest::header::RANGE, range);
+            }
+            let r = req.send().await.map_err(|e| {
+                AppError::ServiceUnavailable(format!("Google Drive stream request failed: {e}"))
+            })?;
+            if r.status() == reqwest::StatusCode::UNAUTHORIZED && attempt == 0 {
+                attempt += 1;
+                self.invalidate_token().await;
+                continue;
+            }
+            break r;
+        };
+
+        let status = resp.status();
+        if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+            if status == reqwest::StatusCode::RANGE_NOT_SATISFIABLE {
+                return Err(AppError::RangeNotSatisfiable);
+            }
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err(AppError::NotFound(format!(
+                    "Google Drive file '{file_id}' not found or no access"
+                )));
+            }
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(AppError::ServiceUnavailable(format!(
+                "Google Drive stream returned {status}: {err_body}"
+            )));
+        }
+
+        Ok(resp)
+    }
+
+    pub async fn download_range_bytes(
+        &self,
+        file_id: &str,
+        start: u64,
+        end_inclusive: u64,
+    ) -> AppResult<Vec<u8>> {
+        let range = format!("bytes={start}-{end_inclusive}");
+        let resp = self.open_media_stream(file_id, Some(&range)).await?;
+        let bytes = resp.bytes().await.map_err(|e| {
+            AppError::ServiceUnavailable(format!("Failed reading Drive range bytes: {e}"))
+        })?;
+        Ok(bytes.to_vec())
+    }
+
+    /// Initiates a Google Drive API v3 Resumable Upload session and returns the session `Location` URI.
+    pub async fn initiate_resumable_upload(
+        &self,
+        parent_id: &str,
+        name: &str,
+        mime_type: &str,
+        total_bytes: u64,
+    ) -> AppResult<String> {
+        let token = self.get_access_token().await?;
+        let url = "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,size";
+        let meta = serde_json::json!({
+            "name": name,
+            "parents": [parent_id],
+            "mimeType": mime_type,
+        });
+
+        let resp = self
+            .http
+            .post(url)
+            .bearer_auth(&token)
+            .header("X-Upload-Content-Type", mime_type)
+            .header("X-Upload-Content-Length", total_bytes.to_string())
+            .json(&meta)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::ServiceUnavailable(format!(
+                    "Google Drive initiate resumable upload failed: {e}"
+                ))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(AppError::BadRequest(format!(
+                "Google Drive upload init failed ({status}): {text}"
+            )));
+        }
+
+        let location = resp
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                AppError::Internal("Google Drive did not return resumable upload Location URI".into())
+            })?;
+
+        Ok(location)
+    }
+
+    /// Uploads a single chunk to an active Google Drive resumable upload session URI.
+    /// Returns `Ok(None)` on HTTP `308 Resume Incomplete`, or `Ok(Some(DriveUploadedFile))` on completion (`200`/`201`).
+    pub async fn upload_resumable_chunk(
+        &self,
+        session_uri: &str,
+        start: u64,
+        total_bytes: u64,
+        chunk: Vec<u8>,
+    ) -> AppResult<Option<DriveUploadedFile>> {
+        if chunk.is_empty() {
+            return Ok(None);
+        }
+        let end = start + (chunk.len() as u64) - 1;
+        let content_range = format!("bytes {start}-{end}/{total_bytes}");
+        let content_len = chunk.len().to_string();
+
+        let mut last_err = String::new();
+        for attempt in 0..3 {
+            let resp = self
+                .http
+                .put(session_uri)
+                .header(reqwest::header::CONTENT_LENGTH, &content_len)
+                .header(reqwest::header::CONTENT_RANGE, &content_range)
+                .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+                .body(chunk.clone())
+                .send()
+                .await;
+
+            match resp {
+                Ok(r) => {
+                    let code = r.status().as_u16();
+                    if code == 308 {
+                        return Ok(None);
+                    }
+                    if r.status().is_success() {
+                        let uploaded = r.json::<DriveUploadedFile>().await.map_err(|e| {
+                            AppError::Internal(format!("Invalid Drive upload completion JSON: {e}"))
+                        })?;
+                        return Ok(Some(uploaded));
+                    }
+                    let body = r.text().await.unwrap_or_default();
+                    last_err = format!("HTTP {code}: {body}");
+                    if code == 401 || code == 403 || code == 404 {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    last_err = e.to_string();
+                }
+            }
+            if attempt < 2 {
+                tokio::time::sleep(Duration::from_secs(2u64.pow(attempt as u32))).await;
+            }
+        }
+
+        Err(AppError::ServiceUnavailable(format!(
+            "Google Drive chunk upload failed ({content_range}): {last_err}"
+        )))
+    }
+
+    /// Uploads a small buffer (e.g. encrypted `.srt`/`.vtt`/`.nfo`/poster) in one resumable request.
+    pub async fn upload_small_bytes(
+        &self,
+        parent_id: &str,
+        name: &str,
+        mime_type: &str,
+        bytes: Vec<u8>,
+    ) -> AppResult<DriveUploadedFile> {
+        let total = bytes.len() as u64;
+        let uri = self
+            .initiate_resumable_upload(parent_id, name, mime_type, total)
+            .await?;
+        let uploaded = self
+            .upload_resumable_chunk(&uri, 0, total, bytes)
+            .await?
+            .ok_or_else(|| {
+                AppError::Internal("Small Drive upload did not finish in single chunk".into())
+            })?;
+        Ok(uploaded)
+    }
+
+    /// Moves a Google Drive file to Trash (recoverable for 30 days).
+    pub async fn trash_file(&self, file_id: &str) -> AppResult<()> {
+        let token = self.get_access_token().await?;
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?supportsAllDrives=true"
+        );
+        let resp = self
+            .http
+            .patch(&url)
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "trashed": true }))
+            .send()
+            .await
+            .map_err(|e| AppError::ServiceUnavailable(format!("Google Drive trash failed: {e}")))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(AppError::BadRequest(format!(
+                "Google Drive trash '{file_id}' failed ({status}): {text}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Permanently deletes a Google Drive file (frees quota immediately).
+    pub async fn delete_file_permanently(&self, file_id: &str) -> AppResult<()> {
+        let token = self.get_access_token().await?;
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?supportsAllDrives=true"
+        );
+        let resp = self
+            .http
+            .delete(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::ServiceUnavailable(format!("Google Drive delete failed: {e}"))
+            })?;
+
+        if !resp.status().is_success() && resp.status() != reqwest::StatusCode::NOT_FOUND {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(AppError::BadRequest(format!(
+                "Google Drive delete '{file_id}' failed ({status}): {text}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Renames a Google Drive file or folder.
+    pub async fn rename_file(&self, file_id: &str, new_name: &str) -> AppResult<()> {
+        let token = self.get_access_token().await?;
+        let url = format!(
+            "https://www.googleapis.com/drive/v3/files/{file_id}?supportsAllDrives=true"
+        );
+        let resp = self
+            .http
+            .patch(&url)
+            .bearer_auth(&token)
+            .json(&serde_json::json!({ "name": new_name }))
+            .send()
+            .await
+            .map_err(|e| {
+                AppError::ServiceUnavailable(format!("Google Drive rename failed: {e}"))
+            })?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(AppError::BadRequest(format!(
+                "Google Drive rename '{file_id}' failed ({status}): {text}"
+            )));
+        }
+        Ok(())
+    }
 }
 
 fn is_relevant_drive_change(ch: &DriveChangeItem) -> bool {
@@ -828,6 +1135,9 @@ fn is_relevant_drive_change(ch: &DriveChangeItem) -> bool {
     }
     if let Some(name) = file.name.as_deref() {
         let lower = name.to_lowercase();
+        if lower.starts_with("jrv1_") || lower.ends_with(".jrv1") {
+            return true;
+        }
         for ext in [
             ".mkv", ".mp4", ".m4v", ".webm", ".mov", ".avi", ".ts", ".m2ts", ".wmv", ".flv",
             ".mpg", ".mpeg", ".srt", ".vtt", ".ass", ".ssa", ".sub", ".nfo", ".jpg", ".jpeg",
@@ -900,6 +1210,6 @@ mod tests {
         );
         assert!(url.contains("accounts.google.com/o/oauth2/v2/auth"));
         assert!(url.contains("access_type=offline"));
-        assert!(url.contains("drive.readonly"));
+        assert!(url.contains("auth%2Fdrive"));
     }
 }

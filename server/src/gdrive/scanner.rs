@@ -12,6 +12,7 @@ use crate::{
     gdrive::{DriveFile, GoogleDriveService, GDRIVE_FOLDER_MIME, GDRIVE_PREFIX},
     media::artwork::PublicArtworkFetcher,
     scanner::episode,
+    vault::{crypto::JRV1_HEADER_LEN, VaultEncryptJob, VaultService},
 };
 
 const VIDEO_EXTS: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts"];
@@ -333,6 +334,9 @@ struct FolderMeta {
 #[derive(Debug, Clone)]
 struct MediaCandidate {
     file: DriveFile,
+    parent_folder_id: String,
+    original_name: String,
+    is_encrypted: bool,
     kind: MediaKind,
     container: String,
     virtual_path: PathBuf,
@@ -353,6 +357,9 @@ impl MediaCandidate {
     /// Strongly prefers organized folders with sidecar poster/NFO/subtitles over loose root files.
     fn quality_score(&self) -> (u32, i64) {
         let mut score = 0u32;
+        if self.is_encrypted {
+            score += 5;
+        }
         if self.sidecar_poster_id.is_some() {
             score += 100;
         }
@@ -405,7 +412,19 @@ async fn upsert_series(
     Ok((id, true))
 }
 
+async fn resolve_vault_display_name(vault: &VaultService, raw_name: &str) -> (String, bool) {
+    if let Some(dec) = vault.try_decrypt_name(raw_name).await {
+        return (dec, true);
+    }
+    if let Some(stripped) = raw_name.strip_suffix(".jrv1") {
+        return (stripped.to_string(), true);
+    }
+    (raw_name.to_string(), false)
+}
+
 /// Recursively scans a Google Drive folder using Drive API v3 (`files.list`).
+/// - Transparently decrypts JellyRust Vault (`jrv1_...` / `.jrv1`) file & folder names in memory.
+/// - Auto-enqueues newly discovered plaintext media files when Vault Auto-Encrypt is active on the library.
 /// - Skips hidden/deleted folders (`.deletedByTMM`, etc.), playlists (`.m3u`), and `theme.mp3`.
 /// - Strips backup timestamps (`-vYYYY-MM-DD-...`) for clean titles, deduplication, and subtitle matching.
 /// - Deduplicates identical Movies/Episodes (preferring organized folder copies with Drive poster/NFO/SRT).
@@ -414,6 +433,7 @@ async fn upsert_series(
 pub async fn scan_gdrive_library(
     pool: &SqlitePool,
     gdrive: &GoogleDriveService,
+    vault: &VaultService,
     artwork: &PublicArtworkFetcher,
     library_id: &str,
     library_kind: LibraryKind,
@@ -425,6 +445,7 @@ pub async fn scan_gdrive_library(
     let mut subtitles_indexed = 0usize;
     let mut series_seen: HashSet<String> = HashSet::new();
     let mut artwork_fetched = 0usize;
+    let auto_encrypt_lib = vault.is_auto_encrypt_enabled_for_library(library_id).await;
 
     let virtual_root = PathBuf::from("/gdrive");
     let mut queue: VecDeque<(String, PathBuf, usize)> = VecDeque::new();
@@ -442,34 +463,37 @@ pub async fn scan_gdrive_library(
 
         let children = gdrive.list_children(&folder_id).await?;
 
-        let mut media_files: Vec<(DriveFile, MediaKind, String)> = Vec::new();
+        let mut media_files: Vec<(DriveFile, String, bool, MediaKind, String)> = Vec::new();
         let mut subtitle_files: Vec<(String, String, String)> = Vec::new();
         let mut image_files: Vec<(String, String)> = Vec::new();
         let mut nfo_files: Vec<(String, String)> = Vec::new();
         let mut sub_folder_ids: Vec<String> = Vec::new();
 
         for file in children {
+            let (display_name, name_is_encrypted) =
+                resolve_vault_display_name(vault, &file.name).await;
+
             if file.mime_type == GDRIVE_FOLDER_MIME {
-                let lower_name = file.name.trim().to_lowercase();
+                let lower_name = display_name.trim().to_lowercase();
                 if lower_name == "subs" || lower_name == "subtitles" || lower_name == "subtitle" {
                     sub_folder_ids.push(file.id.clone());
-                } else if !is_ignored_folder(&file.name) {
-                    let next_dir = rel_dir.join(&file.name);
+                } else if !is_ignored_folder(&display_name) {
+                    let next_dir = rel_dir.join(&display_name);
                     queue.push_back((file.id, next_dir, depth + 1));
                 }
-            } else if let Some(sub_ext) = is_subtitle_file(&file.name) {
-                let clean = clean_drive_stem(&file.name);
+            } else if let Some(sub_ext) = is_subtitle_file(&display_name) {
+                let clean = clean_drive_stem(&display_name);
                 subtitle_files.push((file.id, clean, sub_ext));
-            } else if is_image_file(&file.name) {
-                let clean = clean_drive_stem(&file.name).to_lowercase();
+            } else if is_image_file(&display_name) {
+                let clean = clean_drive_stem(&display_name).to_lowercase();
                 image_files.push((file.id, clean));
-            } else if is_nfo_file(&file.name) {
-                let clean = clean_drive_stem(&file.name).to_lowercase();
+            } else if is_nfo_file(&display_name) {
+                let clean = clean_drive_stem(&display_name).to_lowercase();
                 nfo_files.push((file.id, clean));
             } else if let Some((kind, container)) =
-                classify_drive_file(&file.name, &file.mime_type, library_kind)
+                classify_drive_file(&display_name, &file.mime_type, library_kind)
             {
-                media_files.push((file, kind, container));
+                media_files.push((file, display_name, name_is_encrypted, kind, container));
             }
         }
 
@@ -478,8 +502,9 @@ pub async fn scan_gdrive_library(
             for sf_id in sub_folder_ids {
                 if let Ok(sub_children) = gdrive.list_children(&sf_id).await {
                     for sf in sub_children {
-                        if let Some(sub_ext) = is_subtitle_file(&sf.name) {
-                            let clean = clean_drive_stem(&sf.name);
+                        let (sf_name, _) = resolve_vault_display_name(vault, &sf.name).await;
+                        if let Some(sub_ext) = is_subtitle_file(&sf_name) {
+                            let clean = clean_drive_stem(&sf_name);
                             subtitle_files.push((sf.id, clean, sub_ext));
                         }
                     }
@@ -507,18 +532,23 @@ pub async fn scan_gdrive_library(
         let cur_meta = folder_metas.get(&rel_dir);
         let video_count_in_folder = media_files
             .iter()
-            .filter(|(_, k, _)| *k == MediaKind::Video)
+            .filter(|(_, _, _, k, _)| *k == MediaKind::Video)
             .count();
 
-        for (file, kind, container) in media_files {
+        for (file, display_name, is_encrypted, kind, container) in media_files {
             scanned_files += 1;
-            let clean_stem = clean_drive_stem(&file.name);
+            let clean_stem = clean_drive_stem(&display_name);
             let virtual_path = rel_dir.join(format!("{clean_stem}.{container}"));
-            let size_bytes = file
+            let raw_size = file
                 .size
                 .as_deref()
                 .and_then(|s| s.parse::<i64>().ok())
                 .unwrap_or(0);
+            let size_bytes = if is_encrypted {
+                raw_size.saturating_sub(JRV1_HEADER_LEN as i64)
+            } else {
+                raw_size
+            };
 
             let parsed_ep = if kind == MediaKind::Video && library_kind != LibraryKind::Movies {
                 episode::parse_episode_info(&virtual_path, &virtual_root)
@@ -596,6 +626,9 @@ pub async fn scan_gdrive_library(
 
             candidates.push(MediaCandidate {
                 file,
+                parent_folder_id: folder_id.clone(),
+                original_name: display_name,
+                is_encrypted,
                 kind,
                 container,
                 virtual_path,
@@ -697,16 +730,17 @@ pub async fn scan_gdrive_library(
                         })
                         .unwrap_or(false);
 
-                    // Extract overview from Drive `tvshow.nfo` if present.
+                    // Extract overview from Drive `tvshow.nfo` (supports encrypted NFO) if present.
                     let nfo_overview = if let Some(nfo_id) = &cand.series_folder_nfo_id {
-                        gdrive
-                            .download_text_file(nfo_id, MAX_DRIVE_NFO_BYTES)
-                            .await
-                            .ok()
-                            .and_then(|xml| {
+                        match gdrive.download_bytes(nfo_id, MAX_DRIVE_NFO_BYTES).await {
+                            Ok((raw, _)) => {
+                                let plain = vault.decrypt_bytes_if_encrypted(raw).await;
+                                let xml = String::from_utf8_lossy(&plain);
                                 extract_nfo_tag(&xml, "plot")
                                     .or_else(|| extract_nfo_tag(&xml, "outline"))
-                            })
+                            }
+                            Err(_) => None,
+                        }
                     } else {
                         None
                     };
@@ -716,11 +750,12 @@ pub async fn scan_gdrive_library(
                         let mut remote_url: Option<String> = None;
                         let mut fetched_overview: Option<String> = nfo_overview.clone();
 
-                        // 1. Prefer high-res `poster*.jpg` directly from the Drive TV Show folder.
+                        // 1. Prefer high-res `poster*.jpg` directly from the Drive TV Show folder (supports encrypted posters).
                         if let Some(poster_id) = &cand.series_folder_poster_id {
-                            if let Ok((bytes, ct)) =
+                            if let Ok((raw_bytes, ct)) =
                                 gdrive.download_bytes(poster_id, MAX_DRIVE_POSTER_BYTES).await
                             {
+                                let bytes = vault.decrypt_bytes_if_encrypted(raw_bytes).await;
                                 if let Some(cached) = artwork
                                     .save_bytes_to_cache(
                                         &format!("series_{sid}_drive_poster"),
@@ -795,18 +830,21 @@ pub async fn scan_gdrive_library(
                 (None, None, None, None, None)
             };
 
-        // Download sidecar `.nfo` once so we can extract both `<streamdetails>` codecs and `<plot>` overview.
+        // Download sidecar `.nfo` once (supports vault-encrypted `.nfo`) for `<streamdetails>` codecs and `<plot>`.
         let sidecar_nfo_xml = if let Some(nfo_id) = &cand.sidecar_nfo_id {
-            gdrive
-                .download_text_file(nfo_id, MAX_DRIVE_NFO_BYTES)
-                .await
-                .ok()
+            match gdrive.download_bytes(nfo_id, MAX_DRIVE_NFO_BYTES).await {
+                Ok((raw, _)) => {
+                    let plain = vault.decrypt_bytes_if_encrypted(raw).await;
+                    Some(String::from_utf8_lossy(&plain).to_string())
+                }
+                Err(_) => None,
+            }
         } else {
             None
         };
 
         let inferred = crate::media::probe::infer_media_specs(
-            &cand.file.name,
+            &cand.original_name,
             &cand.container,
             sidecar_nfo_xml.as_deref(),
             cand.size_bytes,
@@ -848,7 +886,8 @@ pub async fn scan_gdrive_library(
                         audio_codec = COALESCE(?, audio_codec),
                         bitrate = COALESCE(?, bitrate),
                         updated_at = ?,
-                        series_id = ?, series_name = ?, season_number = ?, episode_number = ?, episode_title = ?
+                        series_id = ?, series_name = ?, season_number = ?, episode_number = ?, episode_title = ?,
+                        is_encrypted = ?, original_filename = ?
                     WHERE id = ?
                     "#,
                 )
@@ -870,6 +909,8 @@ pub async fn scan_gdrive_library(
                 .bind(season_number)
                 .bind(episode_number)
                 .bind(&episode_title)
+                .bind(if cand.is_encrypted { 1i64 } else { 0i64 })
+                .bind(&cand.original_name)
                 .bind(&id)
                 .execute(pool)
                 .await?;
@@ -891,8 +932,9 @@ pub async fn scan_gdrive_library(
                     INSERT INTO media_items (
                         id, library_id, title, file_path, kind, container, size_bytes,
                         duration_secs, width, height, video_codec, audio_codec, bitrate, updated_at,
-                        series_id, series_name, season_number, episode_number, episode_title
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        series_id, series_name, season_number, episode_number, episode_title,
+                        is_encrypted, original_filename
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     "#,
                 )
                 .bind(&id)
@@ -914,10 +956,26 @@ pub async fn scan_gdrive_library(
                 .bind(season_number)
                 .bind(episode_number)
                 .bind(&episode_title)
+                .bind(if cand.is_encrypted { 1i64 } else { 0i64 })
+                .bind(&cand.original_name)
                 .execute(pool)
                 .await?;
                 (id, false, false)
             };
+
+        // Auto-Encrypt newly moved/added plaintext files in background when enabled on this library.
+        if auto_encrypt_lib && !cand.is_encrypted && cand.size_bytes > 0 {
+            let job = VaultEncryptJob {
+                item_id: item_id.clone(),
+                library_id: library_id.to_string(),
+                drive_file_id: cand.file.id.clone(),
+                parent_folder_id: cand.parent_folder_id.clone(),
+                original_name: cand.original_name.clone(),
+                size_bytes: cand.size_bytes as u64,
+                title: cand.clean_title.clone(),
+            };
+            vault.enqueue_job(job).await;
+        }
 
         // Parse sidecar `.nfo` plot/overview if item doesn't have one yet.
         let nfo_overview = if !had_overview {
@@ -938,10 +996,11 @@ pub async fn scan_gdrive_library(
             let mut overview_to_save: Option<String> = nfo_overview.clone();
 
             if let Some(poster_id) = &cand.sidecar_poster_id {
-                if let Ok((bytes, ct)) = gdrive
+                if let Ok((raw_bytes, ct)) = gdrive
                     .download_bytes(poster_id, MAX_DRIVE_POSTER_BYTES)
                     .await
                 {
+                    let bytes = vault.decrypt_bytes_if_encrypted(raw_bytes).await;
                     if let Some(cached) = artwork
                         .save_bytes_to_cache(&format!("item_{item_id}_drive_poster"), &bytes, &ct)
                         .await

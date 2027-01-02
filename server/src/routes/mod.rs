@@ -9,6 +9,7 @@ pub mod playback;
 pub mod shows;
 pub mod streaming;
 pub mod system;
+pub mod vault;
 
 use axum::{
     routing::{delete, get, post, put},
@@ -100,6 +101,21 @@ pub fn build_router(state: AppState) -> Router {
         .route(
             "/System/Scheduler/CheckNow",
             post(libraries::trigger_scheduler_check),
+        )
+        // Native Encryption Vault + Auto-Encrypt + Recovery Code (Admin)
+        .route("/Admin/Vault", get(vault::get_vault_status))
+        .route("/Admin/Vault/Init", post(vault::init_vault))
+        .route("/Admin/Vault/Restore", post(vault::restore_vault))
+        .route("/Admin/Vault/RecoveryCode", get(vault::get_recovery_code))
+        .route("/Admin/Vault/Config", put(vault::update_vault_config))
+        .route(
+            "/Admin/Vault/EncryptLibrary/:id",
+            post(vault::encrypt_library_now),
+        )
+        .route("/Admin/Vault/CancelQueue", post(vault::cancel_vault_queue))
+        .route(
+            "/Admin/Vault/DecryptItem/:id",
+            get(vault::decrypt_download_item),
         )
         // Admin Debug Logs (in-memory STB ring buffer + browser telemetry)
         .route(

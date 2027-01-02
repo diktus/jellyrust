@@ -1650,6 +1650,211 @@ https://example.com/cnn/index.m3u8
     assert_eq!(uploaded["scan"]["scanned_files"], 1);
 }
 
+#[tokio::test]
+async fn native_encryption_vault_init_config_restore_and_offline_decrypt() {
+    let transcode_dir = tempfile::tempdir().unwrap();
+    let artwork_dir = tempfile::tempdir().unwrap();
+    let work_dir = tempfile::tempdir().unwrap();
+    let config = ServerConfig {
+        bind_addr: "127.0.0.1:0".into(),
+        server_name: "Test Vault Server".into(),
+        database_url: "sqlite::memory:".into(),
+        jwt_secret: "test-secret".into(),
+        transcode_dir: transcode_dir.path().to_path_buf(),
+        artwork_dir: artwork_dir.path().to_path_buf(),
+        fetch_public_artwork: false,
+        tmdb_api_key: None,
+        transcoding_enabled: false,
+        worker_threads: 2,
+        db_max_connections: 4,
+        max_concurrent_streams: 6,
+        stream_chunk_bytes: 32 * 1024,
+        ffmpeg_bin: "ffmpeg".into(),
+        ffprobe_bin: "ffprobe".into(),
+        auto_scan_enabled: false,
+        auto_scan_interval_secs: 300,
+    };
+    let (app, _state) = build_app(config).await.unwrap();
+
+    // Register admin user
+    let reg = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Users/Register")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    serde_json::to_vec(&RegisterRequest {
+                        username: "vaultadmin".into(),
+                        password: "secret".into(),
+                    })
+                    .unwrap(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reg.status(), StatusCode::OK);
+    let auth: AuthResponse =
+        serde_json::from_slice(&reg.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let bearer = format!("Bearer {}", auth.access_token);
+
+    // 1. Initially uninitialized
+    let st0_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Admin/Vault")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(st0_resp.status(), StatusCode::OK);
+    let st0: serde_json::Value =
+        serde_json::from_slice(&st0_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(st0["initialized"], false);
+
+    // 2. Initialize Vault -> receives JRV1 Recovery Code & fingerprint
+    let init_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Admin/Vault/Init")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(init_resp.status(), StatusCode::OK);
+    let init_json: serde_json::Value =
+        serde_json::from_slice(&init_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let recovery_code = init_json["recovery_code"].as_str().unwrap().to_string();
+    let fingerprint = init_json["key_fingerprint"].as_str().unwrap().to_string();
+    assert!(recovery_code.starts_with("JRV1-"));
+    assert_eq!(init_json["status"]["initialized"], true);
+
+    // 3. Export Recovery Code endpoint matches
+    let rc_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/Admin/Vault/RecoveryCode")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rc_resp.status(), StatusCode::OK);
+    let rc_json: serde_json::Value =
+        serde_json::from_slice(&rc_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(rc_json["recovery_code"], recovery_code);
+    assert_eq!(rc_json["key_fingerprint"], fingerprint);
+
+    // 4. Update Auto-Encrypt config
+    let cfg_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/Admin/Vault/Config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({
+                        "enabled": true,
+                        "auto_encrypt_library_ids": ["lib-movies-1"],
+                        "encrypt_filenames": true,
+                        "encrypt_sidecars": true,
+                        "original_file_action": "delete"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cfg_resp.status(), StatusCode::OK);
+    let cfg_json: serde_json::Value =
+        serde_json::from_slice(&cfg_resp.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(cfg_json["original_file_action"], "delete");
+    assert_eq!(cfg_json["auto_encrypt_library_ids"][0], "lib-movies-1");
+
+    // 5. Reject typoed Recovery Code, accept valid Recovery Code
+    let bad_restore = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Admin/Vault/Restore")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({ "recovery_code": "JRV1-AAAA-BBBB-CCCC" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad_restore.status(), StatusCode::BAD_REQUEST);
+
+    let ok_restore = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/Admin/Vault/Restore")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, &bearer)
+                .body(Body::from(
+                    serde_json::json!({ "recovery_code": recovery_code }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_restore.status(), StatusCode::OK);
+    let restored_json: serde_json::Value =
+        serde_json::from_slice(&ok_restore.into_body().collect().await.unwrap().to_bytes())
+            .unwrap();
+    assert_eq!(restored_json["key_fingerprint"], fingerprint);
+
+    // 6. Offline emergency CLI decryptor restores both original filename AND exact bytes
+    let keys = jellyrust_server::vault::crypto::VaultKeys::from_recovery_code(&recovery_code)
+        .expect("valid recovery code");
+    let orig_name = "Agak Laen (2024) 1080p HEVC.mkv";
+    let enc_name = keys.encrypt_name(orig_name).unwrap();
+    let sample_video: Vec<u8> = (0..131_072u32).map(|i| ((i * 31) % 256) as u8).collect();
+    let enc_bytes = keys.encrypt_buffer(&sample_video);
+
+    let enc_path = work_dir.path().join(&enc_name);
+    std::fs::write(&enc_path, &enc_bytes).unwrap();
+
+    let out_dir = work_dir.path().join("restored");
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let decrypted_path = jellyrust_server::vault::decrypt_local_file_with_recovery_code(
+        &recovery_code,
+        &enc_path,
+        Some(&out_dir),
+    )
+    .expect("offline decrypt must succeed");
+
+    assert_eq!(
+        decrypted_path.file_name().and_then(|s| s.to_str()),
+        Some(orig_name)
+    );
+    let restored_bytes = std::fs::read(&decrypted_path).unwrap();
+    assert_eq!(restored_bytes, sample_video);
+}
+
 
 
 

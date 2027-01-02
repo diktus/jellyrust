@@ -46,13 +46,15 @@ pub async fn direct_stream(
     })?;
     let (file_path, container) = resolve_item_path_and_container(&state, &id).await?;
 
-    // Native Google Drive HTTP 206 Range passthrough (zero local disk cache!)
+    // Native Google Drive HTTP 206 Range passthrough + transparent AES-256-CTR Vault decryption
     if let Some(drive_file_id) = gdrive::extract_gdrive_file_id(&file_path) {
         return gdrive::stream::stream_gdrive_with_range(
             &state.gdrive,
+            &state.vault,
             drive_file_id,
             &container,
             &headers,
+            None,
         )
         .await;
     }
@@ -183,10 +185,12 @@ pub async fn subtitle_vtt(
             return Err(AppError::NotFound("External subtitle file missing".into()));
         };
         if let Some(sub_drive_id) = gdrive::extract_gdrive_file_id(&p) {
-            let raw = state
+            let (raw_bytes, _) = state
                 .gdrive
-                .download_text_file(sub_drive_id, 2 * 1024 * 1024)
+                .download_bytes(sub_drive_id, 2 * 1024 * 1024)
                 .await?;
+            let plain_bytes = state.vault.decrypt_bytes_if_encrypted(raw_bytes).await;
+            let raw = subtitle::decode_subtitle_bytes(&plain_bytes);
             if format.eq_ignore_ascii_case("vtt") {
                 if raw.trim_start_matches('\u{feff}').starts_with("WEBVTT") {
                     raw

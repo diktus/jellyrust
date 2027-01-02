@@ -2,6 +2,44 @@ use jellyrust_server::{build_app, config::ServerConfig};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Offline emergency recovery CLI:
+    //   jellyrust-server decrypt --key JRV1-XXXX-... --input <encrypted_file> [--output <dir_or_file>]
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("decrypt") {
+        let mut key = String::new();
+        let mut input = String::new();
+        let mut output: Option<String> = None;
+        let mut i = 2;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--key" | "-k" if i + 1 < args.len() => {
+                    key = args[i + 1].clone();
+                    i += 2;
+                }
+                "--input" | "-i" if i + 1 < args.len() => {
+                    input = args[i + 1].clone();
+                    i += 2;
+                }
+                "--output" | "-o" if i + 1 < args.len() => {
+                    output = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                _ => i += 1,
+            }
+        }
+        if key.is_empty() || input.is_empty() {
+            eprintln!("Pemakaian:\n  jellyrust-server decrypt --key <RECOVERY_CODE> --input <file_terenkripsi> [--output <folder_atau_file>]");
+            std::process::exit(2);
+        }
+        let out_path = jellyrust_server::vault::decrypt_local_file_with_recovery_code(
+            &key,
+            std::path::Path::new(&input),
+            output.as_deref().map(std::path::Path::new),
+        )?;
+        println!("Berhasil didekripsi ke: {}", out_path.display());
+        return Ok(());
+    }
+
     tracing_subscriber::registry()
         .with(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -33,6 +71,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let sched_status = state.scheduler.status().await;
         jellyrust_server::scheduler::ScanScheduler::spawn_background_loop(state.clone());
+        state
+            .vault
+            .clone()
+            .spawn_background_worker(state.gdrive.clone());
 
         tracing::info!(
             server_id = %state.server_id,

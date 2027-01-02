@@ -159,6 +159,8 @@ pub async fn run_migrations(pool: &SqlitePool) -> AppResult<()> {
     ensure_column(pool, "media_items", "overview", "TEXT").await?;
     ensure_column(pool, "media_items", "poster_path", "TEXT").await?;
     ensure_column(pool, "media_items", "remote_poster_url", "TEXT").await?;
+    ensure_column(pool, "media_items", "is_encrypted", "INTEGER NOT NULL DEFAULT 0").await?;
+    ensure_column(pool, "media_items", "original_filename", "TEXT").await?;
 
     sqlx::query(
         r#"
