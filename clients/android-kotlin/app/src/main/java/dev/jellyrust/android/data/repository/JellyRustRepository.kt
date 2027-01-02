@@ -232,9 +232,14 @@ class JellyRustRepository(context: Context) {
         }
     }
 
-    fun buildSubtitleUrl(itemId: String, subtitleId: String): String {
+    fun buildSubtitleUrl(itemId: String, subtitleId: String, offsetSecs: Double = 0.0): String {
         val tok = accessToken.orEmpty()
-        return "$serverUrl/Videos/$itemId/Subtitles/$subtitleId/Stream.vtt?api_key=$tok"
+        val off = if (kotlin.math.abs(offsetSecs) >= 0.0005) {
+            String.format(java.util.Locale.US, "&offset=%.2f", offsetSecs)
+        } else {
+            ""
+        }
+        return "$serverUrl/Videos/$itemId/Subtitles/$subtitleId/Stream.vtt?api_key=$tok$off"
     }
 
     fun buildPosterUrl(relativePath: String?): String? {

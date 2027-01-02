@@ -274,6 +274,17 @@ struct IptvCategoryDto: Codable, Identifiable, Hashable, Sendable {
     let count: Int
 
     var id: String { name }
+
+    init(name: String, count: Int) {
+        self.name = name
+        self.count = count
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Umum"
+        count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? 0
+    }
 }
 
 struct IptvChannelDto: Codable, Identifiable, Hashable, Sendable {
@@ -323,6 +334,25 @@ struct IptvChannelDto: Codable, Identifiable, Hashable, Sendable {
         case nowPlaying = "now_playing"
         case updatedAt = "updated_at"
     }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        libraryId = (try? c.decodeIfPresent(String.self, forKey: .libraryId)) ?? ""
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Channel TV"
+        streamUrl = (try? c.decodeIfPresent(String.self, forKey: .streamUrl)) ?? ""
+        category = (try? c.decodeIfPresent(String.self, forKey: .category)) ?? "Umum"
+        logoUrl = try? c.decodeIfPresent(String.self, forKey: .logoUrl)
+        tvgId = try? c.decodeIfPresent(String.self, forKey: .tvgId)
+        country = try? c.decodeIfPresent(String.self, forKey: .country)
+        language = try? c.decodeIfPresent(String.self, forKey: .language)
+        httpReferrer = try? c.decodeIfPresent(String.self, forKey: .httpReferrer)
+        httpUserAgent = try? c.decodeIfPresent(String.self, forKey: .httpUserAgent)
+        status = try? c.decodeIfPresent(String.self, forKey: .status)
+        lastCheckedAt = try? c.decodeIfPresent(String.self, forKey: .lastCheckedAt)
+        nowPlaying = try? c.decodeIfPresent(String.self, forKey: .nowPlaying)
+        updatedAt = (try? c.decodeIfPresent(String.self, forKey: .updatedAt)) ?? ""
+    }
 }
 
 struct IptvChannelsResponse: Codable, Sendable {
@@ -334,6 +364,14 @@ struct IptvChannelsResponse: Codable, Sendable {
     enum CodingKeys: String, CodingKey {
         case channels, categories, countries
         case totalCount = "total_count"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        channels = (try? c.decodeIfPresent([IptvChannelDto].self, forKey: .channels)) ?? []
+        totalCount = (try? c.decodeIfPresent(Int.self, forKey: .totalCount)) ?? channels.count
+        categories = (try? c.decodeIfPresent([IptvCategoryDto].self, forKey: .categories)) ?? []
+        countries = (try? c.decodeIfPresent([IptvCategoryDto].self, forKey: .countries)) ?? []
     }
 }
 

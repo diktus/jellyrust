@@ -156,6 +156,7 @@ fun PlayerScreen(
     var subtitleTracks by remember(item.id) { mutableStateOf<List<PlayerTrackOption>>(emptyList()) }
     var audioTracks by remember(item.id) { mutableStateOf<List<PlayerTrackOption>>(emptyList()) }
     var subtitlesDisabled by remember(item.id) { mutableStateOf(false) }
+    var subtitleOffsetSecs by remember(item.id) { mutableDoubleStateOf(0.0) }
     var isUploadingSub by remember(item.id) { mutableStateOf(false) }
     var activeItem by remember(item.id) { mutableStateOf(item) }
     var hasMediaReady by remember(item.id) { mutableStateOf(false) }
@@ -177,6 +178,28 @@ fun PlayerScreen(
         subtitleTracks = manager.listSubtitleTracks()
         audioTracks = manager.listAudioTracks()
         subtitlesDisabled = manager.isSubtitleDisabled()
+    }
+
+    fun applySubtitleOffset(deltaSecs: Double, reset: Boolean = false) {
+        if (isLiveStream) return
+        val next = if (reset) 0.0 else kotlin.math.round((subtitleOffsetSecs + deltaSecs) * 10.0) / 10.0
+        subtitleOffsetSecs = next
+        val pos = manager.currentPositionSeconds()
+        val wasPlaying = manager.exoPlayer.playWhenReady
+        val activePref = subtitleTracks.firstOrNull { it.isSelected }?.preferenceKey
+        manager.loadItem(
+            item = currentItem,
+            mode = streamMode,
+            startPositionSecs = pos,
+            subtitleOffsetSecs = next,
+            preferredSubtitleKey = activePref,
+            playWhenReady = wasPlaying,
+        )
+        resizeBanner = when {
+            next == 0.0 -> "Delay Subtitle direset (0.0 dtk)"
+            next < 0.0 -> String.format(java.util.Locale.US, "Subtitle lebih cepat %.1f dtk (%.1fs)", kotlin.math.abs(next), next)
+            else -> String.format(java.util.Locale.US, "Subtitle lebih lambat +%.1f dtk (+%.1fs)", next, next)
+        }
     }
 
     val subtitleUploadLauncher = rememberLauncherForActivityResult(
@@ -974,6 +997,56 @@ fun PlayerScreen(
                         }
                     }
 
+                    if (!isLiveStream && currentItem.subtitles.isNotEmpty()) {
+                        HorizontalDivider(
+                            color = CinemaColors.Border,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "WAKTU SUBTITLE (CEPAT / LAMBAT)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CinemaColors.AccentCyanBright,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            val offsetText = String.format(java.util.Locale.US, "%+.1f dtk", subtitleOffsetSecs)
+                            Text(
+                                text = offsetText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (kotlin.math.abs(subtitleOffsetSecs) >= 0.05) CinemaColors.AccentCyanBright else CinemaColors.TextSecondary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Text(
+                            text = "Minus (-) tampil lebih cepat · Plus (+) tampil lebih lambat (untuk subtitle eksternal .SRT/.VTT)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CinemaColors.TextMuted,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            SubOffsetStepButton("-2s", Modifier.weight(1f)) { applySubtitleOffset(-2.0) }
+                            SubOffsetStepButton("-0.5s", Modifier.weight(1f)) { applySubtitleOffset(-0.5) }
+                            SubOffsetStepButton("-0.1s", Modifier.weight(1f)) { applySubtitleOffset(-0.1) }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            SubOffsetStepButton("Reset", Modifier.weight(1f), highlight = kotlin.math.abs(subtitleOffsetSecs) >= 0.05) {
+                                applySubtitleOffset(0.0, reset = true)
+                            }
+                            SubOffsetStepButton("+0.1s", Modifier.weight(1f)) { applySubtitleOffset(0.1) }
+                            SubOffsetStepButton("+0.5s", Modifier.weight(1f)) { applySubtitleOffset(0.5) }
+                            SubOffsetStepButton("+2s", Modifier.weight(1f)) { applySubtitleOffset(2.0) }
+                        }
+                    }
+
                     if (audioTracks.isNotEmpty()) {
                         HorizontalDivider(
                             color = CinemaColors.Border,
@@ -1039,6 +1112,35 @@ private fun TrackPickerRow(
                 contentDescription = "Aktif",
                 tint = CinemaColors.AccentCyanBright,
                 modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SubOffsetStepButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    highlight: Boolean = false,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        color = if (highlight) CinemaColors.AccentCyan.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            1.dp,
+            if (highlight) CinemaColors.AccentCyan.copy(alpha = 0.6f) else CinemaColors.Border,
+        ),
+        modifier = modifier.height(34.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (highlight) CinemaColors.AccentCyanBright else Color.White,
+                maxLines = 1,
             )
         }
     }

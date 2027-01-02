@@ -1470,6 +1470,13 @@
           <select id="player-sub-select" class="select" style="width:auto; padding:.38rem .7rem; font-size:.82rem;" aria-label="Pilih Subtitle">
             <option value="">Subtitle: Mati</option>
           </select>
+          <div id="player-sub-sync" class="row" style="gap:.25rem; background:rgba(255,255,255,.06); border:1px solid var(--border); border-radius:8px; padding:.15rem .35rem;" hidden title="Geser waktu subtitle: minus (-) tampil lebih cepat, plus (+) tampil lebih lambat (Pintasan: Z / X)">
+            <button id="player-sub-faster-big" type="button" class="btn btn-ghost btn-sm" style="padding:.2rem .4rem; font-size:.75rem;" title="Subtitle lebih cepat 0.5 detik">-0.5s</button>
+            <button id="player-sub-faster" type="button" class="btn btn-ghost btn-sm" style="padding:.2rem .4rem; font-size:.75rem;" title="Subtitle lebih cepat 0.1 detik (Z)">-0.1s</button>
+            <button id="player-sub-offset-reset" type="button" class="btn btn-ghost btn-sm" style="padding:.2rem .45rem; font-size:.75rem; font-weight:700; color:var(--accent-bright); min-width:3.4rem;" title="Klik untuk reset delay subtitle ke 0.0s">0.0s</button>
+            <button id="player-sub-slower" type="button" class="btn btn-ghost btn-sm" style="padding:.2rem .4rem; font-size:.75rem;" title="Subtitle lebih lambat 0.1 detik (X)">+0.1s</button>
+            <button id="player-sub-slower-big" type="button" class="btn btn-ghost btn-sm" style="padding:.2rem .4rem; font-size:.75rem;" title="Subtitle lebih lambat 0.5 detik">+0.5s</button>
+          </div>
           <button id="player-codec-toggle" class="btn btn-secondary btn-sm" aria-expanded="false" aria-controls="player-codec-panel" title="Tampilkan informasi codec film (Pintasan: I)">ℹ Info Codec</button>
           <button id="player-next-ep" class="btn btn-primary btn-sm" hidden>Episode Berikutnya →</button>
           <button id="player-copy-url" class="btn btn-secondary btn-sm" title="Salin link stream untuk VLC / MX Player">Salin Link VLC</button>
@@ -1756,8 +1763,11 @@
       return `${location.origin}/Videos/${encodeURIComponent(itemId)}/stream?token=${encodeURIComponent(state.token)}`;
     }
 
-    function subtitleUrlFor(itemId, subId) {
-      return `/Videos/${encodeURIComponent(itemId)}/Subtitles/${encodeURIComponent(subId)}/Stream.vtt?token=${encodeURIComponent(state.token)}`;
+    function subtitleUrlFor(itemId, subId, offsetSecs = 0) {
+      const off = Number.isFinite(offsetSecs) && Math.abs(offsetSecs) >= 0.0005
+        ? `&offset=${encodeURIComponent(offsetSecs.toFixed(2))}`
+        : "";
+      return `/Videos/${encodeURIComponent(itemId)}/Subtitles/${encodeURIComponent(subId)}/Stream.vtt?token=${encodeURIComponent(state.token)}${off}`;
     }
 
     async function api(path, opts = {}) {
@@ -4044,6 +4054,7 @@
       state.currentPlay = fresh;
       state.currentIptv = null;
       state.playQueue = queue || [];
+      state.subtitleOffset = 0;
 
       $("player-title").textContent = displayTitle(fresh);
       $("player-error").hidden = true;
@@ -4068,7 +4079,8 @@
         track.kind = "subtitles";
         track.label = st.title || st.language || `Track ${idx + 1}`;
         track.srclang = (st.language || "und").slice(0, 5);
-        track.src = subtitleUrlFor(fresh.id, st.id);
+        track.dataset.subId = st.id;
+        track.src = subtitleUrlFor(fresh.id, st.id, 0);
         if (idx === 0) track.default = true;
         videoEl.appendChild(track);
 
@@ -4078,6 +4090,7 @@
         if (idx === 0) opt.selected = true;
         subSelect.appendChild(opt);
       });
+      updateSubtitleOffsetUI();
 
       videoEl.src = streamUrlFor(fresh.id);
       videoEl.load();
@@ -4104,11 +4117,76 @@
       }, 5000);
     }
 
+    function updateSubtitleOffsetUI() {
+      const box = $("player-sub-sync");
+      const btn = $("player-sub-offset-reset");
+      if (!box || !btn) return;
+      const hasSubs = Boolean(state.currentPlay && (state.currentPlay.subtitles || []).length > 0);
+      const activeSub = subSelect.value !== "";
+      box.hidden = !hasSubs || !activeSub || Boolean(state.currentIptv);
+      const off = state.subtitleOffset || 0;
+      const sign = off > 0 ? "+" : "";
+      btn.textContent = `${sign}${off.toFixed(1)}s`;
+      btn.style.color = Math.abs(off) >= 0.05 ? "var(--accent-bright)" : "var(--ink-secondary)";
+    }
+
     function applySubtitleSelection() {
       const selected = subSelect.value;
       for (let i = 0; i < videoEl.textTracks.length; i++) {
         videoEl.textTracks[i].mode = selected !== "" && Number(selected) === i ? "showing" : "disabled";
       }
+      updateSubtitleOffsetUI();
+    }
+
+    function adjustSubtitleOffset(deltaSecs, reset = false) {
+      if (!state.currentPlay || subSelect.value === "") return;
+      const prev = state.subtitleOffset || 0;
+      const next = reset ? 0 : Math.round((prev + deltaSecs) * 10) / 10;
+      state.subtitleOffset = next;
+      updateSubtitleOffsetUI();
+
+      const idx = Number(subSelect.value);
+      const tt = videoEl.textTracks[idx];
+      let shiftedLive = false;
+      if (tt && tt.cues && tt.cues.length > 0) {
+        try {
+          for (let i = 0; i < tt.cues.length; i++) {
+            const cue = tt.cues[i];
+            if (typeof cue._origStart !== "number") {
+              cue._origStart = cue.startTime;
+              cue._origEnd = cue.endTime;
+            }
+            const shiftedEnd = cue._origEnd + next;
+            if (shiftedEnd <= 0) {
+              cue.startTime = 0;
+              cue.endTime = 0.001;
+            } else {
+              const ns = Math.max(0, cue._origStart + next);
+              cue.startTime = ns;
+              cue.endTime = Math.max(ns + 0.05, shiftedEnd);
+            }
+          }
+          shiftedLive = true;
+        } catch {
+          shiftedLive = false;
+        }
+      }
+
+      if (!shiftedLive) {
+        const trackEl = videoEl.querySelectorAll("track")[idx];
+        const subId = trackEl?.dataset?.subId;
+        if (trackEl && subId) {
+          trackEl.src = subtitleUrlFor(state.currentPlay.id, subId, next);
+          setTimeout(applySubtitleSelection, 120);
+        }
+      }
+
+      const label = next === 0
+        ? "Delay Subtitle direset (0.0 dtk)"
+        : next < 0
+          ? `Subtitle lebih cepat ${Math.abs(next).toFixed(1)} dtk (${next.toFixed(1)}s)`
+          : `Subtitle lebih lambat +${next.toFixed(1)} dtk (+${next.toFixed(1)}s)`;
+      showToast(label);
     }
 
     function showIptvPlayerError(channel, detail) {
@@ -4169,6 +4247,8 @@
       nextEpBtn.hidden = true;
       subSelect.innerHTML = `<option value="">Live TV</option>`;
       subSelect.hidden = true;
+      state.subtitleOffset = 0;
+      updateSubtitleOffsetUI();
       videoEl.pause();
       videoEl.muted = false;
       videoEl.removeAttribute("crossorigin");
@@ -4365,6 +4445,11 @@
     }
 
     subSelect.onchange = applySubtitleSelection;
+    $("player-sub-faster-big").onclick = () => adjustSubtitleOffset(-0.5);
+    $("player-sub-faster").onclick = () => adjustSubtitleOffset(-0.1);
+    $("player-sub-offset-reset").onclick = () => adjustSubtitleOffset(0, true);
+    $("player-sub-slower").onclick = () => adjustSubtitleOffset(0.1);
+    $("player-sub-slower-big").onclick = () => adjustSubtitleOffset(0.5);
     $("player-close").onclick = closePlayer;
     $("player-codec-toggle").onclick = () => toggleCodecPanel();
     $("player-codec-close").onclick = () => toggleCodecPanel(false);
@@ -4426,6 +4511,12 @@
       } else if (e.key.toLowerCase() === "i") {
         e.preventDefault();
         toggleCodecPanel();
+      } else if (e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        adjustSubtitleOffset(e.shiftKey ? -0.5 : -0.1);
+      } else if (e.key.toLowerCase() === "x") {
+        e.preventDefault();
+        adjustSubtitleOffset(e.shiftKey ? 0.5 : 0.1);
       } else if (e.key.toLowerCase() === "f") {
         if (document.fullscreenElement) document.exitFullscreen();
         else videoEl.requestFullscreen?.().catch(() => {});

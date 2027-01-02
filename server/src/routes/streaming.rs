@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -154,10 +154,17 @@ pub async fn hls_segment(
     ))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct SubtitleStreamQuery {
+    /// Timing shift in seconds: positive = later/slower, negative = earlier/faster.
+    pub offset: Option<f64>,
+}
+
 pub async fn subtitle_vtt(
     State(state): State<AppState>,
     _auth: AuthUser,
     Path((item_id, sub_id)): Path<(String, String)>,
+    Query(query): Query<SubtitleStreamQuery>,
 ) -> AppResult<Response> {
     let row = sqlx::query_as::<_, (Option<String>, Option<i32>, i64, String)>(
         "SELECT file_path, stream_index, is_external, format FROM subtitles WHERE id = ? AND item_id = ?",
@@ -171,7 +178,7 @@ pub async fn subtitle_vtt(
         return Err(AppError::NotFound("Subtitle track not found".into()));
     };
 
-    let vtt = if is_external != 0 {
+    let raw_vtt = if is_external != 0 {
         let Some(p) = file_path else {
             return Err(AppError::NotFound("External subtitle file missing".into()));
         };
@@ -215,12 +222,22 @@ pub async fn subtitle_vtt(
         .await?
     };
 
+    let offset_secs = query.offset.unwrap_or(0.0);
+    let vtt = if offset_secs.is_finite() && offset_secs.abs() >= 0.0005 {
+        subtitle::shift_webvtt_timestamps(&raw_vtt, offset_secs)
+    } else {
+        raw_vtt
+    };
+
     Ok((
         StatusCode::OK,
-        [(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("text/vtt; charset=utf-8"),
-        )],
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/vtt; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
         vtt,
     )
         .into_response())

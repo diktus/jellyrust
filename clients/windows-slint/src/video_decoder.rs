@@ -52,6 +52,7 @@ enum MpvControlCmd {
     SetPaused(bool),
     Seek(f64),
     SetExternalSubtitle(Option<String>),
+    SetSubtitleDelay(f64),
     Quit,
 }
 
@@ -72,6 +73,10 @@ impl VideoPipelineHandle {
 
     pub fn set_external_subtitle(&self, url: Option<String>) {
         let _ = self.cmd_tx.send(MpvControlCmd::SetExternalSubtitle(url));
+    }
+
+    pub fn set_subtitle_delay(&self, secs: f64) {
+        let _ = self.cmd_tx.send(MpvControlCmd::SetSubtitleDelay(secs));
     }
 
     pub fn stop(&self) {
@@ -399,6 +404,19 @@ async fn drive_mpv_ipc_and_wait(
                             let add = serde_json::json!({"command": ["sub-add", url, "select"]});
                             let _ = write_half.write_all(format!("{add}\n").as_bytes()).await;
                         }
+                    }
+                    MpvControlCmd::SetSubtitleDelay(secs) => {
+                        let set_delay = serde_json::json!({"command": ["set_property", "sub-delay", secs]});
+                        let _ = write_half.write_all(format!("{set_delay}\n").as_bytes()).await;
+                        let osd_text = if secs.abs() < 0.05 {
+                            "Delay Subtitle: 0.0s".to_string()
+                        } else if secs < 0.0 {
+                            format!("Subtitle lebih cepat {:.1}s ({:+.1}s)", secs.abs(), secs)
+                        } else {
+                            format!("Subtitle lebih lambat +{:.1}s", secs)
+                        };
+                        let osd = serde_json::json!({"command": ["show-text", osd_text, 1800]});
+                        let _ = write_half.write_all(format!("{osd}\n").as_bytes()).await;
                     }
                     MpvControlCmd::Quit => {
                         let _ = write_half.write_all(b"{\"command\":[\"quit\"]}\n").await;

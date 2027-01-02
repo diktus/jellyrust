@@ -439,13 +439,22 @@ struct PlayerView: View {
                 }
 
                 Menu(String(format: "Delay Subtitle (%+.1f dtk)", engine.subtitleDelay)) {
-                    Button("Lebih Cepat -0.5 dtk") { engine.adjustSubtitleDelay(-0.5) }
-                    Button("Lebih Lambat +0.5 dtk") { engine.adjustSubtitleDelay(0.5) }
+                    Button("Lebih Cepat -2.0 dtk") { engine.adjustSubtitleDelay(-2.0) }
+                    Button("Lebih Cepat -0.5 dtk (Shift+Z)") { engine.adjustSubtitleDelay(-0.5) }
+                    Button("Lebih Cepat -0.1 dtk (Z)") { engine.adjustSubtitleDelay(-0.1) }
+                    Divider()
                     Button("Reset Delay (0.0 dtk)") { engine.resetSubtitleDelay() }
+                    Divider()
+                    Button("Lebih Lambat +0.1 dtk (X)") { engine.adjustSubtitleDelay(0.1) }
+                    Button("Lebih Lambat +0.5 dtk (Shift+X)") { engine.adjustSubtitleDelay(0.5) }
+                    Button("Lebih Lambat +2.0 dtk") { engine.adjustSubtitleDelay(2.0) }
                 }
             } label: {
+                let delayTag = abs(engine.subtitleDelay) >= 0.05
+                    ? String(format: " (%+.1fs)", engine.subtitleDelay)
+                    : ""
                 Label(
-                    engine.selectedSubtitleId == 0 ? "Subtitle" : "Sub Aktif",
+                    engine.selectedSubtitleId == 0 ? "Subtitle" : "Sub Aktif\(delayTag)",
                     systemImage: engine.selectedSubtitleId == 0 ? "captions.bubble" : "captions.bubble.fill"
                 )
                 .font(.caption.bold())
@@ -459,6 +468,66 @@ struct PlayerView: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
+
+            // Quick Inline Subtitle Timing Override (Faster / Slower / Reset)
+            if engine.selectedSubtitleId != 0 && !request.isLiveStream {
+                HStack(spacing: 4) {
+                    Button("-0.5s") {
+                        engine.adjustSubtitleDelay(-0.5)
+                        revealControlsTemporarily()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+
+                    Button("-0.1s") {
+                        engine.adjustSubtitleDelay(-0.1)
+                        revealControlsTemporarily()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+
+                    Button(String(format: "%+.1fs", engine.subtitleDelay)) {
+                        engine.resetSubtitleDelay()
+                        revealControlsTemporarily()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.monospacedDigit().bold())
+                    .foregroundStyle(abs(engine.subtitleDelay) >= 0.05 ? CinemaColors.accentCyanBright : .white.opacity(0.85))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                    .help("Klik untuk reset delay subtitle ke 0.0 detik (Pintasan: Z / X)")
+
+                    Button("+0.1s") {
+                        engine.adjustSubtitleDelay(0.1)
+                        revealControlsTemporarily()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+
+                    Button("+0.5s") {
+                        engine.adjustSubtitleDelay(0.5)
+                        revealControlsTemporarily()
+                    }
+                    .buttonStyle(.plain)
+                    .font(.caption2.bold())
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 4)
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Color.white.opacity(0.12), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75))
+            }
 
             // Quick Local .SRT Load Button
             Button {
@@ -1286,6 +1355,16 @@ struct PlayerView: View {
             case "s":
                 let nextTrack = engine.cycleSubtitle()
                 saveSubtitlePreference(for: nextTrack)
+                revealControlsTemporarily()
+                return nil
+            case "z":
+                let step = event.modifierFlags.contains(.shift) ? -0.5 : -0.1
+                engine.adjustSubtitleDelay(step)
+                revealControlsTemporarily()
+                return nil
+            case "x":
+                let step = event.modifierFlags.contains(.shift) ? 0.5 : 0.1
+                engine.adjustSubtitleDelay(step)
                 revealControlsTemporarily()
                 return nil
             default:

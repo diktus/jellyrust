@@ -17,6 +17,16 @@ enum LibrarySortMode: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum IptvLoadTarget: Hashable {
+    case all
+    case library(String)
+
+    var libraryId: String? {
+        if case let .library(id) = self { return id }
+        return nil
+    }
+}
+
 @MainActor
 @Observable
 final class AppState {
@@ -68,7 +78,7 @@ final class AppState {
     private var iptvLoadGeneration: Int = 0
     private var searchGeneration: Int = 0
     private var lastCatalogRefreshAt: Date? = nil
-    private var lastLoadedIptvLibraryId: String? = nil
+    private var lastLoadedIptvTarget: IptvLoadTarget? = nil
 
     var selectedLibraryId: String? {
         if case let .library(id) = selectedSection { return id }
@@ -82,6 +92,23 @@ final class AppState {
 
     var isShowingIptv: Bool {
         selectedSection == .iptv || selectedLibrary?.kind.lowercased() == "iptv"
+    }
+
+    var currentIptvTarget: IptvLoadTarget {
+        if let lib = selectedIptvLibrary {
+            return .library(lib.id)
+        }
+        return .all
+    }
+
+    /// Stable task identifier for SwiftUI `.task(id:)` on `iptvSection` so opening or switching any IPTV library always loads.
+    var iptvSectionTaskId: String {
+        switch currentIptvTarget {
+        case .all:
+            return "iptv:all"
+        case let .library(id):
+            return "iptv:lib:\(id)"
+        }
     }
 
     var iptvLibraries: [LibraryDto] {
@@ -229,7 +256,7 @@ final class AppState {
         iptvTotalCount = 0
         hasLoadedIptv = false
         iptvError = nil
-        lastLoadedIptvLibraryId = nil
+        lastLoadedIptvTarget = nil
     }
 
     /// Always refreshes the complete unfiltered catalog cache so switching between Home, Movie, and Serial is instant (0ms) with zero empty-state flash.
@@ -265,15 +292,8 @@ final class AppState {
             lastCatalogRefreshAt = Date()
             errorMessage = nil
 
-            let hasIptvLib = freshLibraries.contains { $0.kind.lowercased() == "iptv" }
             if isShowingIptv {
-                let targetIptvLib = selectedLibrary?.kind.lowercased() == "iptv" ? selectedLibrary?.id : nil
-                await loadIptvChannels(libraryId: targetIptvLib, append: false)
-            } else if hasIptvLib && !hasLoadedIptv {
-                // Pre-warm IPTV channel list in background so clicking Live TV opens immediately
-                Task { [weak self] in
-                    await self?.loadIptvChannels(libraryId: nil, append: false)
-                }
+                await loadIptvChannels(target: currentIptvTarget, append: false)
             }
         } catch {
             if gen == refreshGeneration {
@@ -283,16 +303,38 @@ final class AppState {
     }
 
     func selectIptvLibrary(_ libId: String?) {
+        let target: IptvLoadTarget = libId.map { .library($0) } ?? .all
         let targetSection: SidebarSection = libId.map { .library($0) } ?? .iptv
-        let currentTarget = selectedIptvLibrary?.id
-        if currentTarget != libId {
+        let switchedTarget = lastLoadedIptvTarget != target
+        if switchedTarget {
             iptvSelectedCategory = ""
             iptvSelectedCountry = ""
+            iptvChannels = []
+            iptvTotalCount = 0
+            iptvError = nil
+            hasLoadedIptv = false
         }
         if selectedSection == targetSection {
-            Task { await loadIptvChannels(libraryId: libId, append: false) }
+            Task { await loadIptvChannels(target: target, append: false) }
         } else {
             selectedSection = targetSection
+        }
+    }
+
+    /// Guaranteed entry point invoked by `.task(id: state.iptvSectionTaskId)` whenever the IPTV view appears or switches source.
+    func ensureIptvLoadedForCurrentSection() async {
+        guard isShowingIptv else { return }
+        let target = currentIptvTarget
+        let switchedTarget = lastLoadedIptvTarget != target
+        if switchedTarget {
+            iptvSelectedCategory = ""
+            iptvSelectedCountry = ""
+            iptvChannels = []
+            iptvTotalCount = 0
+            iptvError = nil
+        }
+        if !hasLoadedIptv || iptvChannels.isEmpty || switchedTarget {
+            await loadIptvChannels(target: target, append: false)
         }
     }
 
@@ -302,15 +344,7 @@ final class AppState {
         activeSeriesDetail = nil
 
         if isShowingIptv {
-            let targetLib = selectedIptvLibrary?.id
-            let switchedIptvLib = targetLib != lastLoadedIptvLibraryId
-            if switchedIptvLib {
-                iptvSelectedCategory = ""
-                iptvSelectedCountry = ""
-            }
-            if !hasLoadedIptv || iptvChannels.isEmpty || switchedIptvLib {
-                await loadIptvChannels(libraryId: targetLib, append: false)
-            }
+            await ensureIptvLoadedForCurrentSection()
             return
         }
 
@@ -358,24 +392,28 @@ final class AppState {
         }
     }
 
-    func loadIptvChannels(libraryId: String? = nil, append: Bool = false) async {
+    func loadIptvChannels(target: IptvLoadTarget? = nil, append: Bool = false) async {
         guard let client else { return }
+        let resolvedTarget = target ?? currentIptvTarget
         iptvLoadGeneration += 1
         let gen = iptvLoadGeneration
         isLoadingIptv = true
         if !append {
             iptvError = nil
+            if lastLoadedIptvTarget != resolvedTarget {
+                iptvChannels = []
+                iptvTotalCount = 0
+            }
         }
         defer {
             if gen == iptvLoadGeneration {
                 isLoadingIptv = false
             }
         }
-        let targetLib = libraryId ?? selectedIptvLibrary?.id
         let offset = append ? iptvChannels.count : 0
         do {
             let resp = try await client.listIptvChannels(
-                libraryId: targetLib,
+                libraryId: resolvedTarget.libraryId,
                 category: iptvSelectedCategory.isEmpty ? nil : iptvSelectedCategory,
                 country: iptvSelectedCountry.isEmpty ? nil : iptvSelectedCountry,
                 search: iptvSearchQuery.isEmpty ? nil : iptvSearchQuery,
@@ -394,7 +432,7 @@ final class AppState {
             iptvTotalCount = resp.totalCount
             iptvCategories = resp.categories
             hasLoadedIptv = true
-            lastLoadedIptvLibraryId = targetLib
+            lastLoadedIptvTarget = resolvedTarget
             iptvError = nil
             errorMessage = nil
         } catch {

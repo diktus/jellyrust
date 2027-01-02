@@ -8,6 +8,7 @@ export component PlayerBar inherits Rectangle {
     in property <string> codec-summary: "";
     in property <string> stream-mode: "Direct Play";
     in property <string> subtitle-label: "Off";
+    in property <string> subtitle-delay-label: "0.0s";
     in property <string> time-label: "00:00 / 00:00";
     in property <bool> is-playing: false;
     in property <bool> transcoding-enabled: false;
@@ -16,6 +17,8 @@ export component PlayerBar inherits Rectangle {
     callback toggle-play();
     callback toggle-stream-mode();
     callback cycle-subtitle();
+    callback adjust-subtitle-delay(float);
+    callback reset-subtitle-delay();
     callback open-codec-info();
     callback seek-changed(float);
     callback stop-playback();
@@ -34,7 +37,7 @@ export component PlayerBar inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            width: 280px;
+            width: 260px;
             spacing: 2px;
             Text {
                 text: title;
@@ -62,7 +65,7 @@ export component PlayerBar inherits Rectangle {
                 spacing: 8px;
 
                 Rectangle {
-                    width: 96px;
+                    width: 92px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.play-white;
@@ -89,7 +92,7 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 96px;
+                    width: 92px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.accent-soft;
@@ -114,7 +117,7 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 if transcoding-enabled : Rectangle {
-                    width: 96px;
+                    width: 84px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.bg-elevated;
@@ -131,7 +134,7 @@ export component PlayerBar inherits Rectangle {
                 }
 
                 Rectangle {
-                    width: 132px;
+                    width: 124px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.bg-elevated;
@@ -158,8 +161,74 @@ export component PlayerBar inherits Rectangle {
                     TouchArea { clicked => { root.cycle-subtitle(); } }
                 }
 
+                // Subtitle Timing Override (-0.5s / Reset / +0.5s)
+                if subtitle-label != "Live" : Rectangle {
+                    height: 30px;
+                    border-radius: 6px;
+                    background: Theme.bg-elevated;
+                    border-color: Theme.border-subtle;
+                    border-width: 1px;
+                    HorizontalLayout {
+                        padding-left: 4px;
+                        padding-right: 4px;
+                        spacing: 2px;
+                        alignment: center;
+
+                        Rectangle {
+                            width: 40px;
+                            height: 22px;
+                            y: 4px;
+                            border-radius: 4px;
+                            background: sub-fast-ta.has-hover ? #252e40 : transparent;
+                            Text {
+                                text: "-0.5s";
+                                color: Theme.text-primary;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            sub-fast-ta := TouchArea { clicked => { root.adjust-subtitle-delay(-0.5); } }
+                        }
+
+                        Rectangle {
+                            width: 46px;
+                            height: 22px;
+                            y: 4px;
+                            border-radius: 4px;
+                            background: sub-rst-ta.has-hover ? #252e40 : transparent;
+                            Text {
+                                text: subtitle-delay-label;
+                                color: subtitle-delay-label == "0.0s" ? Theme.text-secondary : Theme.accent-bright;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            sub-rst-ta := TouchArea { clicked => { root.reset-subtitle-delay(); } }
+                        }
+
+                        Rectangle {
+                            width: 40px;
+                            height: 22px;
+                            y: 4px;
+                            border-radius: 4px;
+                            background: sub-slow-ta.has-hover ? #252e40 : transparent;
+                            Text {
+                                text: "+0.5s";
+                                color: Theme.text-primary;
+                                font-size: 11px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            sub-slow-ta := TouchArea { clicked => { root.adjust-subtitle-delay(0.5); } }
+                        }
+                    }
+                }
+
                 Rectangle {
-                    width: 68px;
+                    width: 64px;
                     height: 30px;
                     border-radius: 6px;
                     background: Theme.bg-elevated;

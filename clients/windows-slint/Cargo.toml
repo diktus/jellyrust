@@ -1,6 +1,6 @@
 [package]
 name = "jellyrust-windows-slint"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2021"
 description = "Native Windows desktop media player for JellyRust built with Rust, Slint, and native mpv engine (MKV, HEVC, Subtitles, Live TV IPTV + EPG)"
 

@@ -89,6 +89,8 @@ enum WorkerCmd {
     TogglePlay,
     ToggleStreamMode,
     CycleSubtitle,
+    AdjustSubtitleDelay(f64),
+    ResetSubtitleDelay,
     SeekRatio(f32),
     StopPlayback,
 }
@@ -867,6 +869,7 @@ fn push_player_ui(weak: &slint::Weak<AppWindow>, state: Option<&NativePlayerStat
             subs_info,
             s.mode_label().to_string(),
             s.subtitle_label(),
+            s.subtitle_delay_label(),
             s.formatted_time(),
             s.is_playing,
             s.progress_ratio(),
@@ -885,6 +888,7 @@ fn push_player_ui(weak: &slint::Weak<AppWindow>, state: Option<&NativePlayerStat
             subs_info,
             mode,
             sub,
+            sub_delay,
             time,
             playing,
             ratio,
@@ -902,6 +906,7 @@ fn push_player_ui(weak: &slint::Weak<AppWindow>, state: Option<&NativePlayerStat
             win.set_player_subtitles_info(subs_info.into());
             win.set_player_mode_label(mode.into());
             win.set_player_subtitle_label(sub.into());
+            win.set_player_subtitle_delay_label(sub_delay.into());
             win.set_player_time_label(time.into());
             win.set_player_is_playing(playing);
             win.set_player_progress(ratio);
@@ -910,6 +915,7 @@ fn push_player_ui(weak: &slint::Weak<AppWindow>, state: Option<&NativePlayerStat
             win.set_stage_open(false);
             win.set_show_codec_panel(false);
             win.set_player_is_playing(false);
+            win.set_player_subtitle_delay_label("0.0s".into());
             win.set_active_subtitle_text("".into());
             win.set_video_frame(Image::default());
         }
@@ -1752,6 +1758,28 @@ fn main() -> Result<(), slint::PlatformError> {
                                     }
                                 }
                             }
+                            WorkerCmd::AdjustSubtitleDelay(delta) => {
+                                if let Some(st) = &mut active_player {
+                                    if !st.is_live {
+                                        let next = st.adjust_subtitle_delay(delta);
+                                        if let Some(pipe) = &active_pipeline {
+                                            pipe.set_subtitle_delay(next);
+                                        }
+                                        push_player_ui(&weak, Some(st));
+                                    }
+                                }
+                            }
+                            WorkerCmd::ResetSubtitleDelay => {
+                                if let Some(st) = &mut active_player {
+                                    if !st.is_live {
+                                        let next = st.reset_subtitle_delay();
+                                        if let Some(pipe) = &active_pipeline {
+                                            pipe.set_subtitle_delay(next);
+                                        }
+                                        push_player_ui(&weak, Some(st));
+                                    }
+                                }
+                            }
                             WorkerCmd::SeekRatio(ratio) => {
                                 if let Some(st) = &mut active_player {
                                     let dur = st.duration_secs();
@@ -2064,6 +2092,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let tx = tx.clone();
         app.on_cycle_subtitle(move || {
             let _ = tx.send(WorkerCmd::CycleSubtitle);
+        });
+    }
+    {
+        let tx = tx.clone();
+        app.on_adjust_subtitle_delay(move |delta| {
+            let _ = tx.send(WorkerCmd::AdjustSubtitleDelay(f64::from(delta)));
+        });
+    }
+    {
+        let tx = tx.clone();
+        app.on_reset_subtitle_delay(move || {
+            let _ = tx.send(WorkerCmd::ResetSubtitleDelay);
         });
     }
     {

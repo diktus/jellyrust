@@ -55,9 +55,6 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("JellyRust")
-            .onChange(of: state.selectedSection) {
-                Task { await state.handleSectionChange() }
-            }
             .toolbar {
                 ToolbarItem {
                     Button("Keluar") { state.logout() }
@@ -97,6 +94,9 @@ struct LibraryView: View {
                     }
                 }
             }
+        }
+        .onChange(of: state.selectedSection) {
+            Task { await state.handleSectionChange() }
         }
     }
 
@@ -700,11 +700,30 @@ struct LibraryView: View {
                     .buttonStyle(.borderedProminent)
                 }
             } else if state.iptvChannels.isEmpty {
-                ContentUnavailableView(
-                    "Belum ada channel IPTV",
-                    systemImage: "dot.radiowaves.left.and.right",
-                    description: Text("Klik Update Channel atau ubah filter pencarian/negara.")
-                )
+                VStack(spacing: 12) {
+                    ContentUnavailableView(
+                        "Belum ada channel IPTV",
+                        systemImage: "dot.radiowaves.left.and.right",
+                        description: Text("Klik Muat Ulang, Update Channel, atau reset filter pencarian/negara.")
+                    )
+                    HStack(spacing: 10) {
+                        Button("Muat Ulang") {
+                            Task { await state.loadIptvChannels(target: state.currentIptvTarget, append: false) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        if !state.iptvSearchQuery.isEmpty || !state.iptvSelectedCountry.isEmpty || !state.iptvSelectedCategory.isEmpty || state.iptvOnlineOnly || state.iptvHideOffline {
+                            Button("Reset Filter") {
+                                state.iptvSearchQuery = ""
+                                state.iptvSelectedCountry = ""
+                                state.iptvSelectedCategory = ""
+                                state.iptvOnlineOnly = false
+                                state.iptvHideOffline = false
+                                Task { await state.loadIptvChannels(target: state.currentIptvTarget, append: false) }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
             } else {
                 LazyVGrid(columns: iptvGridColumns, spacing: 14) {
                     ForEach(state.iptvChannels) { channel in
@@ -740,6 +759,9 @@ struct LibraryView: View {
                     .padding(.top, 8)
                 }
             }
+        }
+        .task(id: state.iptvSectionTaskId) {
+            await state.ensureIptvLoadedForCurrentSection()
         }
     }
 

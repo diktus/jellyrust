@@ -7,6 +7,7 @@ pub struct NativePlayerState {
     pub playback: PlaybackInfoDto,
     pub mode: StreamMode,
     pub subtitle_index: Option<usize>,
+    pub subtitle_delay_secs: f64,
     pub position_secs: f64,
     pub is_playing: bool,
     pub is_live: bool,
@@ -45,6 +46,7 @@ impl NativePlayerState {
             playback,
             mode,
             subtitle_index,
+            subtitle_delay_secs: 0.0,
             position_secs,
             is_playing: true,
             is_live: false,
@@ -111,11 +113,31 @@ impl NativePlayerState {
             playback,
             mode: StreamMode::Direct,
             subtitle_index: None,
+            subtitle_delay_secs: 0.0,
             position_secs: 0.0,
             is_playing: true,
             is_live: true,
             live_channel_id: Some(channel.id.clone()),
             live_headers: headers,
+        }
+    }
+
+    pub fn adjust_subtitle_delay(&mut self, delta: f64) -> f64 {
+        let next = ((self.subtitle_delay_secs + delta) * 10.0).round() / 10.0;
+        self.subtitle_delay_secs = next.clamp(-600.0, 600.0);
+        self.subtitle_delay_secs
+    }
+
+    pub fn reset_subtitle_delay(&mut self) -> f64 {
+        self.subtitle_delay_secs = 0.0;
+        0.0
+    }
+
+    pub fn subtitle_delay_label(&self) -> String {
+        if self.subtitle_delay_secs.abs() < 0.05 {
+            "0.0s".into()
+        } else {
+            format!("{:+.1}s", self.subtitle_delay_secs)
         }
     }
 

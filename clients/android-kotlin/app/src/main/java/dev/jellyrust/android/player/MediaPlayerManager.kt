@@ -45,11 +45,16 @@ class MediaPlayerManager(
         mode: StreamMode,
         startPositionSecs: Double = item.playbackPositionSecs,
         preferredSubtitleId: String? = null,
+        subtitleOffsetSecs: Double = 0.0,
+        preferredSubtitleKey: String? = null,
+        playWhenReady: Boolean = true,
     ) {
         val streamUrl = repository.buildStreamUrl(item.id, mode)
         loadedExternalSubIds = item.subtitles.map { it.id }
 
-        val effectivePref = preferredSubtitleId?.let { "ext:$it" } ?: item.preferredSubtitle
+        val effectivePref = preferredSubtitleKey
+            ?: preferredSubtitleId?.let { "ext:$it" }
+            ?: item.preferredSubtitle
         pendingPreferredSubtitle = effectivePref
         preferredSubtitleApplied = false
 
@@ -65,7 +70,7 @@ class MediaPlayerManager(
 
         val subtitleConfigs = item.subtitles.mapIndexed { idx, sub ->
             val builder = MediaItem.SubtitleConfiguration.Builder(
-                Uri.parse(repository.buildSubtitleUrl(item.id, sub.id))
+                Uri.parse(repository.buildSubtitleUrl(item.id, sub.id, subtitleOffsetSecs))
             )
                 .setId(sub.id)
                 .setMimeType(MimeTypes.TEXT_VTT)
@@ -102,7 +107,7 @@ class MediaPlayerManager(
         if (startPositionSecs > 1.0) {
             exoPlayer.seekTo((startPositionSecs * 1000).toLong())
         }
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = playWhenReady
     }
 
     fun loadLiveStream(streamUrl: String, headers: Map<String, String> = emptyMap()) {

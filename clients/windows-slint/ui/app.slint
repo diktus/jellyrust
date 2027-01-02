@@ -124,6 +124,7 @@ export component AppWindow inherits Window {
     in-out property <string> player-subtitles-info: "Tidak ada";
     in-out property <string> player-mode-label: "Direct Play";
     in-out property <string> player-subtitle-label: "Off";
+    in-out property <string> player-subtitle-delay-label: "0.0s";
     in-out property <string> player-time-label: "00:00 / 00:00";
     in-out property <float> player-progress: 0.0;
 
@@ -159,6 +160,8 @@ export component AppWindow inherits Window {
     callback toggle-play();
     callback toggle-stream-mode();
     callback cycle-subtitle();
+    callback adjust-subtitle-delay(float);
+    callback reset-subtitle-delay();
     callback seek-changed(float);
     callback stop-playback();
 
@@ -2005,6 +2008,7 @@ export component AppWindow inherits Window {
             codec-summary: root.player-codec-summary;
             stream-mode: root.player-mode-label;
             subtitle-label: root.player-subtitle-label;
+            subtitle-delay-label: root.player-subtitle-delay-label;
             time-label: root.player-time-label;
             is-playing: root.player-is-playing;
             transcoding-enabled: root.transcoding-enabled;
@@ -2012,6 +2016,8 @@ export component AppWindow inherits Window {
             toggle-play => { root.toggle-play(); }
             toggle-stream-mode => { root.toggle-stream-mode(); }
             cycle-subtitle => { root.cycle-subtitle(); }
+            adjust-subtitle-delay(d) => { root.adjust-subtitle-delay(d); }
+            reset-subtitle-delay => { root.reset-subtitle-delay(); }
             open-codec-info => {
                 root.stage-open = true;
                 root.show-codec-panel = true;
